@@ -26,6 +26,8 @@ namespace KillConfirmGameBar.Controls.Settings
         private bool _loaded;
         private bool _enabled;
         private string _style = string.Empty;
+        private bool _handSwitchEnabled = true;
+        private int _handSwitchKey = 72;
         private string _statusKey;
 
         public SwitchSoundSettingsPanel()
@@ -52,6 +54,10 @@ namespace KillConfirmGameBar.Controls.Settings
             EnabledToggle.OnContent = LocalizationManager.Text("On");
             StyleLabel.Text = LocalizationManager.Text("SwitchSoundStyleLabel");
             StyleHint.Text = LocalizationManager.Text("SwitchSoundStyleHint");
+            HandSwitchLabel.Text = LocalizationManager.Text("SwitchSoundHandLabel");
+            HandSwitchHint.Text = LocalizationManager.Text("SwitchSoundHandHint");
+            HandSwitchToggle.OffContent = LocalizationManager.Text("Off");
+            HandSwitchToggle.OnContent = LocalizationManager.Text("On");
             PreviewTargetLabel.Text = LocalizationManager.Text("SwitchSoundPreviewTargetLabel");
             PreviewButton.Content = LocalizationManager.Text("SwitchSoundPreview");
             OpenFolderButton.Content = LocalizationManager.Text("SwitchSoundOpenFolder");
@@ -86,6 +92,8 @@ namespace KillConfirmGameBar.Controls.Settings
             EnabledHint.Foreground = new SolidColorBrush(theme.MutedText);
             StyleLabel.Foreground = new SolidColorBrush(theme.Text);
             StyleHint.Foreground = new SolidColorBrush(theme.MutedText);
+            HandSwitchLabel.Foreground = new SolidColorBrush(theme.Text);
+            HandSwitchHint.Foreground = new SolidColorBrush(theme.MutedText);
             PreviewTargetLabel.Foreground = new SolidColorBrush(theme.Text);
             FolderHintText.Foreground = new SolidColorBrush(theme.MutedText);
             StatusText.Foreground = new SolidColorBrush(theme.MutedText);
@@ -156,6 +164,8 @@ namespace KillConfirmGameBar.Controls.Settings
                     JsonObject settings = json.GetNamedObject("settings", new JsonObject());
                     _enabled = settings.GetNamedBoolean("enabled", false);
                     _style = settings.GetNamedString("style", string.Empty);
+                    _handSwitchEnabled = settings.GetNamedBoolean("hand_switch_enabled", true);
+                    _handSwitchKey = (int)Math.Round(settings.GetNamedNumber("hand_switch_key", 72));
                     _styles.Clear();
                     JsonObject styles = json.GetNamedObject("styles", new JsonObject());
                     foreach (KeyValuePair<string, IJsonValue> pair in styles)
@@ -179,6 +189,11 @@ namespace KillConfirmGameBar.Controls.Settings
                     _suppress = true;
                     EnabledToggle.IsEnabled = true;
                     EnabledToggle.IsOn = _enabled;
+                    HandSwitchToggle.IsEnabled = true;
+                    HandSwitchKeySelector.IsEnabled = true;
+                    HandSwitchToggle.IsOn = _handSwitchEnabled;
+                    SelectItemByTag(HandSwitchKeySelector, _handSwitchKey.ToString());
+                    SyncHandSwitchKeyFromSelector();
                     PopulateStyleSelector();
                     _suppress = false;
                     RefreshStatus(false);
@@ -191,6 +206,8 @@ namespace KillConfirmGameBar.Controls.Settings
                 _styles.Clear();
                 _suppress = true;
                 EnabledToggle.IsEnabled = false;
+                HandSwitchToggle.IsEnabled = false;
+                HandSwitchKeySelector.IsEnabled = false;
                 StyleSelector.Items.Clear();
                 StyleSelector.IsEnabled = false;
                 PreviewWeaponSelector.Items.Clear();
@@ -327,6 +344,37 @@ namespace KillConfirmGameBar.Controls.Settings
             UpdatePreviewButton();
         }
 
+        private void SyncHandSwitchKeyFromSelector()
+        {
+            ComboBoxItem item = HandSwitchKeySelector.SelectedItem as ComboBoxItem;
+            int key;
+            if (item != null && item.Tag is string
+                && int.TryParse((string)item.Tag, out key))
+            {
+                _handSwitchKey = key;
+            }
+        }
+
+        private async void OnHandSwitchToggled(object sender, RoutedEventArgs e)
+        {
+            if (_suppress || !_loaded)
+            {
+                return;
+            }
+            _handSwitchEnabled = HandSwitchToggle.IsOn;
+            await SaveAsync();
+        }
+
+        private async void OnHandSwitchKeyChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppress || !_loaded)
+            {
+                return;
+            }
+            SyncHandSwitchKeyFromSelector();
+            await SaveAsync();
+        }
+
         private async Task SaveAsync()
         {
             await _saveLock.WaitAsync();
@@ -335,6 +383,8 @@ namespace KillConfirmGameBar.Controls.Settings
                 JsonObject payload = new JsonObject();
                 payload.SetNamedValue("enabled", JsonValue.CreateBooleanValue(_enabled));
                 payload.SetNamedValue("style", JsonValue.CreateStringValue(_style));
+                payload.SetNamedValue("hand_switch_enabled", JsonValue.CreateBooleanValue(_handSwitchEnabled));
+                payload.SetNamedValue("hand_switch_key", JsonValue.CreateNumberValue(_handSwitchKey));
                 using (HttpClient client = await LocalServiceAuth.CreateHttpClientAsync())
                 using (HttpStringContent content = new HttpStringContent(
                     payload.Stringify(), UnicodeEncoding.Utf8, "application/json"))

@@ -2,7 +2,7 @@
 
 KillConfirmGameBar is a Counter-Strike 2 kill-confirm overlay for Xbox Game Bar. It plays voice lines, shows animated kill effects, replaces gunshot sounds, and can play custom weapon-switch sounds using CS2 Game State Integration (GSI).
 
-This fork is based on [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) and is maintained at [xiaoyuyuaa/CS2KillConfirmOverlay](https://github.com/xiaoyuyuaa/CS2KillConfirmOverlay). The current source version in this fork is 3.3.0.0.
+This fork is based on [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) and is maintained at [xiaoyuyuaa/CS2KillConfirmOverlay](https://github.com/xiaoyuyuaa/CS2KillConfirmOverlay). The current source version in this fork is 3.4.0.0.
 
 This project incorporates AI-generated code.
 
@@ -59,6 +59,7 @@ Supported formats are WAV, MP3, OGG, and M4A. Up to five files in a style folder
 - Plays the sound for the new weapon when a switch happens.
 - Reloading, the first sample after startup, round changes, death, spectator mode, and respawn do not trigger a switch sound.
 - One selected style applies to all weapons; the Control Panel provides a preview-target selector and preview button.
+- Switching the viewmodel between left and right hands also plays the current weapon's switch sound. CS2 GSI does not expose the hand state, so the service listens for the configured hand-switch key while `cs2.exe` is in the foreground and the local player is alive. The default is `H`; `H`, `B`, `C`, `F`, `G`, `T`, `V`, `X`, `Mouse4`, and `Mouse5` can be selected in the Control Panel.
 
 Put audio files here:
 

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
@@ -11,7 +14,16 @@ use axum::http::StatusCode;
 use gsi_cs2::Body;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock};
+use tokio::time::sleep;
 use tracing::{debug, warn};
+use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowThreadProcessId,
+};
 
 use crate::gun_sound::settings::{is_supported_audio_extension, normalize_style_name};
 use crate::gun_sound::{held_weapon_gsi_name, is_eligible_local_player};
@@ -23,21 +35,35 @@ const SWITCH_SOUNDS_DIR_NAME: &str = "SwitchSounds";
 const SETTINGS_FILE_NAME: &str = "switch-sound-settings.json";
 const AUDIO_EXTENSIONS: [&str; 4] = ["wav", "mp3", "ogg", "m4a"];
 const SWITCH_SOUND_OUTPUT_GAIN: f32 = 1.0;
+const DEFAULT_HAND_SWITCH_KEY: u16 = 0x48;
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct SwitchSoundSettings {
     pub enabled: bool,
     pub style: String,
+    pub hand_switch_enabled: bool,
+    pub hand_switch_key: u16,
+}
+
+impl Default for SwitchSoundSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            style: String::new(),
+            hand_switch_enabled: true,
+            hand_switch_key: DEFAULT_HAND_SWITCH_KEY,
+        }
+    }
 }
 
 impl SwitchSoundSettings {
-    pub fn normalized(self) -> Result<Self, String> {
-        let style = normalize_style_name(&self.style)?.unwrap_or_default();
-        Ok(Self {
-            enabled: self.enabled,
-            style,
-        })
+    pub fn normalized(mut self) -> Result<Self, String> {
+        self.style = normalize_style_name(&self.style)?.unwrap_or_default();
+        if self.hand_switch_key > 0xFE {
+            self.hand_switch_key = DEFAULT_HAND_SWITCH_KEY;
+        }
+        Ok(self)
     }
 
     pub fn active_style(&self) -> Option<&str> {
@@ -56,11 +82,73 @@ pub struct SwitchSoundRuntime {
 struct SwitchTracker {
     last_held: Option<String>,
     last_round: Option<u16>,
+    player_eligible: bool,
 }
 
 impl SwitchTracker {
     fn reset(&mut self) {
         self.last_held = None;
+    }
+}
+
+pub fn spawn_hand_switch_watcher(app_state: Arc<AppState>) {
+    tokio::spawn(async move {
+        let mut was_down = false;
+        loop {
+            if app_state.shutdown_tx.receiver_count() == 0 {
+                break;
+            }
+            let settings = app_state.switch_sound.settings_snapshot().await;
+            let listening = settings.enabled
+                && settings.hand_switch_enabled
+                && settings.hand_switch_key != 0;
+            if !listening {
+                was_down = false;
+                sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+            let down = key_is_down(settings.hand_switch_key);
+            if down && !was_down && is_cs2_foreground() {
+                app_state.switch_sound.on_hand_switch(&app_state).await;
+            }
+            was_down = down;
+            sleep(Duration::from_millis(12)).await;
+        }
+    });
+}
+
+fn key_is_down(key: u16) -> bool {
+    unsafe { (GetAsyncKeyState(i32::from(key)) as u16 & 0x8000) != 0 }
+}
+
+fn is_cs2_foreground() -> bool {
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(window, &mut pid);
+        if pid == 0 {
+            return false;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let mut buffer = [0u16; 1024];
+        let mut length = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut length);
+        CloseHandle(process);
+        if ok == 0 {
+            return false;
+        }
+        let path = OsString::from_wide(&buffer[..length as usize]);
+        Path::new(&path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.eq_ignore_ascii_case("cs2.exe"))
+            .unwrap_or(false)
     }
 }
 
@@ -149,22 +237,43 @@ impl SwitchSoundRuntime {
         let Some(event) = event else {
             return;
         };
+        self.play_switch_sound(app_state, &event, "switch sound").await;
+    }
+
+    pub async fn on_hand_switch(&self, app_state: &Arc<AppState>) {
+        let settings = self.settings.read().await.clone();
+        let event = {
+            let tracker = self.tracker.lock().await;
+            evaluate_hand_switch(&tracker, &settings)
+        };
+        let Some(event) = event else {
+            return;
+        };
+        self.play_switch_sound(app_state, &event, "hand switch sound")
+            .await;
+    }
+
+    async fn play_switch_sound(
+        &self,
+        app_state: &Arc<AppState>,
+        event: &SwitchEvent,
+        kind: &'static str,
+    ) {
         let Some(path) = resolve_audio_file_in(&self.sounds_root, &event.style, &event.gsi_name)
         else {
             debug!("switch sound style has no matching file: {}", event.gsi_name);
             return;
         };
         service_log(&format!(
-            "switch sound: {} style={}",
+            "{kind}: {} style={}",
             event.gsi_name, event.style
         ));
         let playback_state = Arc::clone(app_state);
         tokio::spawn(async move {
-            if let Err(error) = play_audio_file(&playback_state, &path, SWITCH_SOUND_OUTPUT_GAIN).await {
-                warn!(
-                    "failed to play switch sound {}: {error}",
-                    path.display()
-                );
+            if let Err(error) =
+                play_audio_file(&playback_state, &path, SWITCH_SOUND_OUTPUT_GAIN).await
+            {
+                warn!("failed to play {kind} {}: {error}", path.display());
             }
         });
     }
@@ -187,6 +296,9 @@ fn load_settings(state_root: &Path) -> SwitchSoundSettings {
                     .ok()
                     .flatten()
                     .unwrap_or_default();
+                if settings.hand_switch_key > 0xFE {
+                    settings.hand_switch_key = DEFAULT_HAND_SWITCH_KEY;
+                }
                 settings
             }
             Err(error) => {
@@ -301,6 +413,7 @@ fn evaluate_switch(
     eligible: bool,
     held: Option<String>,
 ) -> Option<SwitchEvent> {
+    tracker.player_eligible = eligible;
     if !eligible {
         tracker.reset();
         return None;
@@ -327,6 +440,21 @@ fn evaluate_switch(
     let Some(style) = settings.active_style() else {
         return None;
     };
+    Some(SwitchEvent {
+        style: style.to_string(),
+        gsi_name: held,
+    })
+}
+
+fn evaluate_hand_switch(
+    tracker: &SwitchTracker,
+    settings: &SwitchSoundSettings,
+) -> Option<SwitchEvent> {
+    if !settings.enabled || !settings.hand_switch_enabled || !tracker.player_eligible {
+        return None;
+    }
+    let style = settings.active_style()?;
+    let held = tracker.last_held.clone()?;
     Some(SwitchEvent {
         style: style.to_string(),
         gsi_name: held,
@@ -415,6 +543,7 @@ mod tests {
         SwitchSoundSettings {
             enabled: true,
             style: style.to_string(),
+            ..SwitchSoundSettings::default()
         }
     }
 
@@ -441,8 +570,49 @@ mod tests {
         let disabled = SwitchSoundSettings {
             enabled: true,
             style: String::new(),
+            ..SwitchSoundSettings::default()
         };
         assert!(evaluate_switch(&mut tracker, &disabled, Some(2), true, Some("weapon_ak47".into())).is_none());
+    }
+
+    #[test]
+    fn hand_switch_uses_the_last_held_weapon_only_while_alive() {
+        let mut tracker = SwitchTracker::default();
+        let settings = settings("default");
+        assert!(evaluate_hand_switch(&tracker, &settings).is_none());
+        assert!(
+            evaluate_switch(
+                &mut tracker,
+                &settings,
+                Some(1),
+                true,
+                Some("weapon_ak47".into())
+            )
+            .is_none()
+        );
+        let event = evaluate_hand_switch(&tracker, &settings).unwrap();
+        assert_eq!(event.gsi_name, "weapon_ak47");
+        let hand_disabled = SwitchSoundSettings {
+            hand_switch_enabled: false,
+            ..settings.clone()
+        };
+        assert!(evaluate_hand_switch(&tracker, &hand_disabled).is_none());
+        let _ = evaluate_switch(&mut tracker, &settings, Some(1), false, None);
+        assert!(evaluate_hand_switch(&tracker, &settings).is_none());
+    }
+
+    #[test]
+    fn hand_switch_key_is_sanitized_and_defaults_to_h() {
+        let defaults = SwitchSoundSettings::default();
+        assert_eq!(defaults.hand_switch_key, 0x48);
+        assert!(defaults.hand_switch_enabled);
+        let normalized = SwitchSoundSettings {
+            hand_switch_key: 9999,
+            ..SwitchSoundSettings::default()
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(normalized.hand_switch_key, 0x48);
     }
 
     #[test]

@@ -295,6 +295,7 @@ async fn run() -> Result<()> {
     });
 
     service_log(&format!("active audio device: {}", output_device_name));
+    switch_sound::spawn_hand_switch_watcher(app_state.clone());
 
     let watcher_state = app_state.clone();
     tokio::spawn(async move {
