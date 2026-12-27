@@ -1,75 +1,21 @@
-链接：https://pan.quark.cn/s/1f3cfbcf8d5f?pwd=7Twv
+# KillConfirmGameBar
 
-提取码：7Twv
+KillConfirmGameBar is a Counter-Strike 2 kill-confirm overlay for Xbox Game Bar. It plays voice lines, shows animated kill effects, replaces gunshot sounds, and can play custom weapon-switch sounds using CS2 Game State Integration (GSI).
 
-本项目使用了AI生成的代码
+This fork is based on [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) and is maintained at [xiaoyuyuaa/CS2KillConfirmOverlay](https://github.com/xiaoyuyuaa/CS2KillConfirmOverlay). The current source version in this fork is 3.3.0.0.
 
 This project incorporates AI-generated code.
 
-----
-
-目前收集到的反馈有需要：
-
-战争前线
-
-OverWatch
-
-塔可夫
-
-CODOL
-
-卡拉彼丘
-
-COD16/19
-
-Apex
-
-The finals
-
-CSOL
-
-战地6
-
-R6
-
-混搭音效
-
-这些游戏和功能不一定都做，需要看情况
-
-----
-
 [English](README.md) | [简体中文](README.zh-CN.md)
-
-# KillConfirmGameBar
-KillConfirmGameBar is a Counter-Strike 2 kill-confirm overlay for Xbox Game Bar.
-
-It plays voice lines and shows animated effects when CS2 reports kills through Game State Integration. The overlay runs inside Xbox Game Bar, so it can stay on top while you play.
-
-## Roadmap
-
-Implemented today:
-
-- Kill voice lines for CS2 kill events.
-- Kill confirmation icons and animated overlay effects.
-
-Planned work:
-
-- Code-driven kill effects for broader icon compatibility. The current overlay still uses animation frame assets.
-- More character voice packs.
-- A more complete settings panel, including finer animation frame-rate controls.
-- More in-match voice events, such as C4 events, round-start voice lines, and round-end voice lines.
-
-## Important Notes
-
-- The overlay listens on a local port for CS2 Game State Integration events. System-wide proxy tools can prevent the local service from receiving events. If the widget starts but kills do not trigger any sound or icon, turn off the system proxy before playing.
-- This is especially relevant for proxy clients such as Clash-style tools. Add this note to video descriptions and setup guides so users know to disable the system proxy when troubleshooting.
 
 ## Features
 
-- CS2 kill-confirm sound effects.
+- CS2 kill-confirm sound effects and animated kill icons.
 - Xbox Game Bar overlay widget.
 - Animated effects for normal kills, headshots, knife kills, first kills, and last kills.
 - Voice-pack switching from the control panel.
+- **Gunshot replacement:** replace your own shots with custom per-weapon samples while briefly lowering the CS2 audio session.
+- **Custom weapon-switch sounds:** play your own sound whenever the held weapon changes.
 - Small-group Windows installer support.
 
 Current voice packs:
@@ -78,6 +24,64 @@ Current voice packs:
 - `tiger GR / tiger BL`
 - `cfsex`
 - `women GR / women BL`
+
+## Audio Customization
+
+Both audio features are configured from the **Control Panel** (`Kill Confirm Overlay` settings window). They are disabled by default and do not modify game files or inject code into the CS2 process.
+
+### Gunshot replacement
+
+- Detects shots by watching `player.weapons[*].ammo_clip` for the currently held weapon in CS2 GSI data.
+- Briefly lowers the `cs2.exe` audio session's volume and plays the selected replacement sample through the local service.
+- Covers 35 weapons: pistols, SMGs, rifles, sniper rifles, shotguns, machine guns, and the Zeus x27.
+- Supports a master switch, an original-sound ratio, a volume-recovery time, per-weapon style selection, and preview playback.
+- Full-auto bursts keep part of the original shot as a rhythm layer, matching the behavior of the reference implementation.
+- Because detection happens after GSI reports the shot, a very short part of the first shot's attack can still be heard.
+
+Put audio files here:
+
+```text
+%LOCALAPPDATA%\Packages\KillConfirmGameBar.Overlay_5jgcw66eyez0m\LocalState\GunSounds\<weapon>\<style>\
+```
+
+Example:
+
+```text
+GunSounds\ak47\my-ak\1.wav
+GunSounds\ak47\my-ak\2.wav
+```
+
+Supported formats are WAV, MP3, OGG, and M4A. Up to five files in a style folder are rotated as variants. The Control Panel's **Gunshot replacement** card lists available styles and weapon profiles, opens the folder, refreshes assets, and lets you preview a weapon.
+
+### Custom weapon-switch sounds
+
+- Detects a change of the currently held weapon from GSI.
+- Plays the sound for the new weapon when a switch happens.
+- Reloading, the first sample after startup, round changes, death, spectator mode, and respawn do not trigger a switch sound.
+- One selected style applies to all weapons; the Control Panel provides a preview-target selector and preview button.
+
+Put audio files here:
+
+```text
+%LOCALAPPDATA%\Packages\KillConfirmGameBar.Overlay_5jgcw66eyez0m\LocalState\SwitchSounds\<style>\
+```
+
+Name files after the weapon ID:
+
+```text
+SwitchSounds\default\ak47.wav
+SwitchSounds\default\awp.wav
+SwitchSounds\default\knife.wav
+SwitchSounds\default\common.wav
+```
+
+Supported formats are WAV, MP3, OGG, and M4A. `common` is used when no exact file exists. `knife_t` falls back to `knife`, `usp_silencer` to `usp`, and `m4a1_silencer` to `m4a1`. File names with the `weapon_` prefix (for example `weapon_ak47.wav`) are also accepted.
+
+Switch sounds are **added on top of** the original in-game switch sound; this feature does not lower the CS2 audio session or replace the game's original sound.
+
+### Audio assets
+
+No custom gunshot or weapon-switch audio samples are bundled with this repository or the installer. Use only audio files you have the right to use.
 
 ## Requirements
 
@@ -93,7 +97,7 @@ If you want to build from source, you also need:
 
 ## Install
 
-For normal use, download a release package and run the installer or install script included with that release.
+For normal use, run the installer included with the release package.
 
 After installing:
 
@@ -124,6 +128,13 @@ The upstream GSI reference config is available here:
 https://github.com/st0nie/gsi-cs2-rs/blob/main/gsi_cfg/gamestate_integration_fast.cfg
 ```
 
+## Important Notes
+
+- The overlay listens on a local port for CS2 Game State Integration events. System-wide proxy tools can prevent the local service from receiving events. If the widget starts but kills or custom sounds do not trigger, turn off the system proxy before playing.
+- This is especially relevant for proxy clients such as Clash-style tools.
+- Gunshot replacement needs access to the Windows audio session of `cs2.exe`. If the session cannot be controlled, replacement sounds can still play, but the original gunshots will not be lowered.
+- Custom gunshot and switch sounds are not bundled. Add your own files under the directories described above.
+
 ## Build From Source
 
 From the repository root:
@@ -144,10 +155,12 @@ To create the optional installer:
 .\Build-Installer.ps1
 ```
 
+`Build-TransferPackage.ps1` and `Build-Installer.ps1` also expect a `Vclibs` folder next to the repository root containing the offline prerequisites `vclibs.appx`, `vclibs2.appx`, and `gamebar.AppxBundle`.
+
 ## Project Layout
 
-- `KillConfirmService`: Rust local service for CS2 Game State Integration and audio playback.
-- `Widget`: Xbox Game Bar widget.
+- `KillConfirmService`: Rust local service for CS2 Game State Integration, audio playback, session ducking, and the gunshot/switch-sound modules.
+- `Widget`: Xbox Game Bar widget and the settings window.
 - `Package`: Windows packaging project.
 - `Installer`: installer wrapper files.
 - `SourceAssets`: source animations, audio, icons, and voice packs.
@@ -158,21 +171,28 @@ Generated package-ready files are refreshed from `SourceAssets` during the build
 
 - The app communicates only with a local service on `127.0.0.1`.
 - Voice-pack behavior is controlled by `sound.lua` files inside each sound pack.
-- Only install sound packs from sources you trust.
+- Only install sound packs and custom audio from sources you trust.
 - Test signing files are for development builds only. Public releases should be signed with a proper release certificate or trusted signing service.
+- Gunshot replacement and switch sounds use GSI and normal Windows audio APIs. They do not read or write CS2 memory, patch game files, or inject into the game process.
 
 ## Credits
 
 The Rust service is based on the open-source `cskillconfirm` project by st0nie:
 
 ```text
-[https://github.com/st0nie/cskillconfirm]
+https://github.com/st0nie/cskillconfirm
 ```
 
 This project also uses `gsi-cs2-rs`:
 
 ```text
-[https://github.com/st0nie/gsi-cs2-rs]
+https://github.com/st0nie/gsi-cs2-rs
+```
+
+Gunshot profiles and session-ducking concepts are adapted from `cs2-customizer` by gufan0000 (GPL-3.0-or-later):
+
+```text
+https://github.com/gufan0000/cs2-customizer
 ```
 
 Additionally, this project incorporates resources and inspiration from the following works:
@@ -180,13 +200,19 @@ Additionally, this project incorporates resources and inspiration from the follo
 **gd656killicon** by MinecraftGD656:
 
 ```text
-[https://github.com/MinecraftGD656/gd656killicon]
+https://github.com/MinecraftGD656/gd656killicon
 ```
 
 **Steam Workshop Item (ID: 2721562982)**:
 
 ```text
-[https://steamcommunity.com/sharedfiles/filedetails/?id=2721562982]
+https://steamcommunity.com/sharedfiles/filedetails/?id=2721562982
+```
+
+Upstream project:
+
+```text
+https://github.com/eachkinji/CS2KillConfirmOverlay
 ```
 
 ## License
