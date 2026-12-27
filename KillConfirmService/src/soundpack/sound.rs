@@ -48,7 +48,14 @@ fn normalize_audio_cache_key(file_name: &str) -> String {
     file_name.replace('\\', "/").to_ascii_lowercase()
 }
 
-async fn read_audio_bytes(file_name: &str) -> Result<Arc<[u8]>> {
+pub(crate) fn invalidate_audio_cache(file_name: &str) {
+    let cache_key = normalize_audio_cache_key(file_name);
+    if let Ok(mut cache) = audio_bytes_cache().write() {
+        cache.remove(&cache_key);
+    }
+}
+
+pub(crate) async fn read_audio_bytes(file_name: &str) -> Result<Arc<[u8]>> {
     let cache_key = normalize_audio_cache_key(file_name);
     if let Ok(cache) = audio_bytes_cache().read() {
         if let Some(bytes) = cache.get(&cache_key) {

@@ -108,6 +108,7 @@ namespace KillConfirmGameBar
                 theme.SoftBorder);
             ApplyGameStyleSidebarTheme(theme);
             GeneralSettingsOptionsPanel.ApplyTheme(theme);
+            GunshotSettingsPanel.ApplyTheme(theme);
             ApplyGameAdvancedSettingsPanelTheme();
         }
 

@@ -13,6 +13,7 @@ namespace KillConfirmGameBar
             GameEffectsTitleText.Text = LocalizationManager.Text("GameEffectsTitle");
             GeneralSettingsTitleText.Text = LocalizationManager.Text("GeneralSettingsTitle");
             GeneralSettingsOptionsPanel.ApplyLanguage();
+            GunshotSettingsPanel.ApplyLanguage();
 
             VoiceCollectionsTitleText.Text = LocalizationManager.Text("VoiceCollectionsTitle");
             VoiceCollectionsHintText.Text = LocalizationManager.Text("VoiceCollectionsHint");

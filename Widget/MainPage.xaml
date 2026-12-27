@@ -379,6 +379,8 @@
                         </StackPanel>
                     </Border>
 
+                    <settings:GunshotSettingsPanel x:Name="GunshotSettingsPanel" />
+
                     <Border x:Name="VoicePackCollectionsCard" Style="{StaticResource SettingsSectionCardStyle}">
                         <StackPanel Spacing="14">
                             <Grid RowSpacing="12">

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod csgo_legacy;
+mod gun_sound;
 mod soundpack;
 mod util;
 
@@ -50,6 +51,7 @@ use util::event_stream::{
     set_money_mode, set_spectator_settings, set_streak_settings, shutdown, spectator_settings,
     streak_settings, test_event,
 };
+use gun_sound::api::{gun_sound_settings, set_gun_sound_settings, test_gun_sound};
 use util::handler::update;
 use util::logging::{developer_logging_enabled, set_developer_logging_enabled};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
@@ -73,6 +75,14 @@ unsafe extern "system" {
         packageFamilyNameLength: *mut u32,
         packageFamilyName: *mut u16,
     ) -> i32;
+}
+
+fn service_port() -> u16 {
+    env::var("KILLCONFIRM_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .unwrap_or(10087)
 }
 
 fn current_package_family_name() -> String {
@@ -125,7 +135,7 @@ async fn main() {
         if error_detail.contains("os error 10048")
             || error_detail.contains("address already in use")
         {
-            log_local_port_owners(10087);
+            log_local_port_owners(service_port());
         }
         eprintln!("{error_detail}");
         std::process::exit(1);
@@ -276,6 +286,7 @@ async fn run() -> Result<()> {
         gsi_parse_errors: AtomicU64::new(0),
         last_gsi_post_unix_ms: AtomicU64::new(0),
         last_gsi_parse_error_unix_ms: AtomicU64::new(0),
+        gun_sound: gun_sound::GunSoundRuntime::new(),
     });
 
     service_log(&format!("active audio device: {}", output_device_name));
@@ -292,6 +303,7 @@ async fn run() -> Result<()> {
         });
     }
 
+    let gun_sound_runtime = app_state.gun_sound.clone();
     let app = Router::new()
         .route("/", post(update))
         .route("/events", get(events_poll))
@@ -329,6 +341,11 @@ async fn run() -> Result<()> {
             "/soundpack",
             get(util::event_stream::soundpack).post(util::event_stream::set_soundpack),
         )
+        .route(
+            "/gun-sound/settings",
+            get(gun_sound_settings).post(set_gun_sound_settings),
+        )
+        .route("/gun-sound/test", post(test_gun_sound))
         .route("/test/{kill_count}", get(test_event).post(test_event))
         .with_state(app_state.clone())
         // Keep the GSI hot path lean: avoid per-request tracing and only retain timeout protection.
@@ -341,13 +358,15 @@ async fn run() -> Result<()> {
             require_control_token,
         ));
 
-    // run our app with hyper, listening globally on port 10087
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:10087").await?;
-    service_log("listening on 127.0.0.1:10087");
+    // run our app with hyper, listening globally on port 10087 unless overridden for local testing
+    let port = service_port();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    service_log(&format!("listening on 127.0.0.1:{port}"));
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(shutdown_rx))
         .await?;
 
+    gun_sound_runtime.shutdown();
     Ok(())
 }
 
