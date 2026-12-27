@@ -14,6 +14,7 @@ namespace KillConfirmGameBar
             GeneralSettingsTitleText.Text = LocalizationManager.Text("GeneralSettingsTitle");
             GeneralSettingsOptionsPanel.ApplyLanguage();
             GunshotSettingsPanel.ApplyLanguage();
+            SwitchSoundSettingsPanel.ApplyLanguage();
 
             VoiceCollectionsTitleText.Text = LocalizationManager.Text("VoiceCollectionsTitle");
             VoiceCollectionsHintText.Text = LocalizationManager.Text("VoiceCollectionsHint");

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast};
 
 use crate::gun_sound::GunSoundRuntime;
+use crate::switch_sound::SwitchSoundRuntime;
 use crate::soundpack::Preset;
 
 use super::Args;
@@ -444,6 +445,7 @@ pub struct AppState {
     pub last_gsi_post_unix_ms: AtomicU64,
     pub last_gsi_parse_error_unix_ms: AtomicU64,
     pub gun_sound: Arc<GunSoundRuntime>,
+    pub switch_sound: Arc<SwitchSoundRuntime>,
 }
 
 #[cfg(test)]

@@ -224,6 +224,9 @@
     <Compile Include="Controls\Settings\GunshotSettingsPanel.xaml.cs">
       <DependentUpon>GunshotSettingsPanel.xaml</DependentUpon>
     </Compile>
+    <Compile Include="Controls\Settings\SwitchSoundSettingsPanel.xaml.cs">
+      <DependentUpon>SwitchSoundSettingsPanel.xaml</DependentUpon>
+    </Compile>
     <Compile Include="Controls\Settings\SettingsPanelSupport.cs" />
     <Compile Include="Controls\Settings\SharedStreakSettingsPanelSupport.cs" />
     <Compile Include="Controls\Settings\Battlefield1AdvancedSettingsPanel.xaml.cs">
@@ -446,6 +449,10 @@
       <SubType>Designer</SubType>
     </Page>
     <Page Include="Controls\Settings\GunshotSettingsPanel.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Controls\Settings\SwitchSoundSettingsPanel.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>

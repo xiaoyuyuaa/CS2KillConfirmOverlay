@@ -244,6 +244,12 @@ pub async fn update(
     };
 
     crate::gun_sound::GunSoundRuntime::observe_gsi(&app_state.gun_sound, &app_state, &data).await;
+    crate::switch_sound::SwitchSoundRuntime::observe_gsi(
+        &app_state.switch_sound,
+        &app_state,
+        &data,
+    )
+    .await;
 
     let map = data.map.as_ref();
     let player_data = data.player.as_ref();

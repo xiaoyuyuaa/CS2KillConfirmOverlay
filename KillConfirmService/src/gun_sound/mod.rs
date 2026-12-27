@@ -8,22 +8,19 @@ pub mod profiles;
 pub mod settings;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::Result;
 use gsi_cs2::Body;
 use gsi_cs2::player::{Activity, Player};
 use gsi_cs2::weapon::WeaponState;
-use rodio::Source;
 use tokio::sync::{Mutex, RwLock};
 use tokio::time::sleep;
 use tracing::{debug, warn};
 
-use crate::soundpack::sound::{invalidate_audio_cache, read_audio_bytes};
+use crate::soundpack::sound::{invalidate_audio_cache, play_audio_file, read_audio_bytes};
 use crate::util::logging::{local_state_dir, service_log};
 use crate::util::state::AppState;
 
@@ -407,7 +404,25 @@ fn active_weapon_input(player: &Player) -> Option<ActiveInput> {
     })
 }
 
-fn is_eligible_local_player(player: &Player, provider_steamid: Option<&str>) -> bool {
+pub(crate) fn held_weapon_gsi_name(player: &Player) -> Option<String> {
+    let mut reloading = None;
+    for weapon in player.weapons.values() {
+        let Some(weapon_name) = serde_json::to_value(&weapon.name)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+        else {
+            continue;
+        };
+        match weapon.state {
+            WeaponState::Active => return Some(weapon_name),
+            WeaponState::Reloading if reloading.is_none() => reloading = Some(weapon_name),
+            _ => {}
+        }
+    }
+    reloading
+}
+
+pub(crate) fn is_eligible_local_player(player: &Player, provider_steamid: Option<&str>) -> bool {
     let Some(state) = player.state.as_ref() else {
         return false;
     };
@@ -516,21 +531,7 @@ fn evaluate_observation(
 }
 
 async fn play_gun_file(app_state: &Arc<AppState>, path: &Path) -> Result<()> {
-    let path_text = path
-        .to_str()
-        .ok_or_else(|| anyhow!("audio path is not valid UTF-8"))?;
-    let bytes = read_audio_bytes(path_text)
-        .await
-        .with_context(|| format!("failed to read {}", path.display()))?;
-    let source = rodio::Decoder::new(BufReader::new(Cursor::new(bytes)))
-        .with_context(|| format!("failed to decode {}", path.display()))?;
-    let mixer = {
-        let stream_handle = app_state.stream_handle.read().await;
-        stream_handle.mixer().to_owned()
-    };
-    let volume = app_state.volume_percent.load(Ordering::Relaxed) as f32 / 100.0;
-    mixer.add(source.amplify(volume.max(0.0) * GUN_SOUND_OUTPUT_GAIN));
-    Ok(())
+    play_audio_file(app_state, path, GUN_SOUND_OUTPUT_GAIN).await
 }
 
 #[cfg(test)]

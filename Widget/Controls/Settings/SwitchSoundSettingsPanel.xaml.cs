@@ -1,0 +1,420 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using KillConfirmGameBar.Controls.GameStyles;
+using KillConfirmGameBar.Services;
+using Windows.Data.Json;
+using Windows.Storage;
+using Windows.Storage.Streams;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media;
+using Windows.Web.Http;
+
+namespace KillConfirmGameBar.Controls.Settings
+{
+    public sealed partial class SwitchSoundSettingsPanel : UserControl
+    {
+        private static readonly Uri SettingsUri = new Uri("http://127.0.0.1:10087/switch-sound/settings");
+        private static readonly Uri TestUri = new Uri("http://127.0.0.1:10087/switch-sound/test");
+
+        private readonly SemaphoreSlim _saveLock = new SemaphoreSlim(1, 1);
+        private readonly Dictionary<string, List<string>> _styles =
+            new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        private bool _suppress;
+        private bool _loaded;
+        private bool _enabled;
+        private string _style = string.Empty;
+        private string _statusKey;
+
+        public SwitchSoundSettingsPanel()
+        {
+            InitializeComponent();
+            Loaded += OnLoaded;
+            ApplyLanguage();
+        }
+
+        private async void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            ApplyTheme(GameThemePalette.Current);
+            ApplyLanguage();
+            await LoadAsync();
+        }
+
+        internal void ApplyLanguage()
+        {
+            TitleText.Text = LocalizationManager.Text("SwitchSoundTitle");
+            DescriptionText.Text = LocalizationManager.Text("SwitchSoundDescription");
+            EnabledLabel.Text = LocalizationManager.Text("SwitchSoundEnabledLabel");
+            EnabledHint.Text = LocalizationManager.Text("SwitchSoundEnabledHint");
+            EnabledToggle.OffContent = LocalizationManager.Text("Off");
+            EnabledToggle.OnContent = LocalizationManager.Text("On");
+            StyleLabel.Text = LocalizationManager.Text("SwitchSoundStyleLabel");
+            StyleHint.Text = LocalizationManager.Text("SwitchSoundStyleHint");
+            PreviewTargetLabel.Text = LocalizationManager.Text("SwitchSoundPreviewTargetLabel");
+            PreviewButton.Content = LocalizationManager.Text("SwitchSoundPreview");
+            OpenFolderButton.Content = LocalizationManager.Text("SwitchSoundOpenFolder");
+            RefreshButton.Content = LocalizationManager.Text("SwitchSoundRefresh");
+            FolderHintText.Text = LocalizationManager.Text("SwitchSoundFolderHint");
+            if (_loaded)
+            {
+                PopulateStyleSelector();
+            }
+            else if (StyleSelector.Items.Count > 0)
+            {
+                ComboBoxItem first = StyleSelector.Items[0] as ComboBoxItem;
+                if (first != null)
+                {
+                    first.Content = LocalizationManager.Text("GunshotDisabled");
+                }
+            }
+            ApplyStatusLanguage();
+        }
+
+        internal void ApplyTheme(GameThemePalette theme)
+        {
+            if (theme == null)
+            {
+                return;
+            }
+            Card.Background = new SolidColorBrush(theme.SubtleField);
+            Card.BorderBrush = new SolidColorBrush(theme.SoftBorder);
+            TitleText.Foreground = new SolidColorBrush(theme.Text);
+            DescriptionText.Foreground = new SolidColorBrush(theme.MutedText);
+            EnabledLabel.Foreground = new SolidColorBrush(theme.Text);
+            EnabledHint.Foreground = new SolidColorBrush(theme.MutedText);
+            StyleLabel.Foreground = new SolidColorBrush(theme.Text);
+            StyleHint.Foreground = new SolidColorBrush(theme.MutedText);
+            PreviewTargetLabel.Foreground = new SolidColorBrush(theme.Text);
+            FolderHintText.Foreground = new SolidColorBrush(theme.MutedText);
+            StatusText.Foreground = new SolidColorBrush(theme.MutedText);
+            ApplyButtonTheme(OpenFolderButton, theme);
+            ApplyButtonTheme(RefreshButton, theme);
+            ApplyButtonTheme(PreviewButton, theme);
+            AdvancedEffectsPanelSupport.ApplySoftenedTree(this, theme);
+        }
+
+        private static void ApplyButtonTheme(Button button, GameThemePalette theme)
+        {
+            if (button == null)
+            {
+                return;
+            }
+            button.Background = new SolidColorBrush(theme.Panel);
+            button.BorderBrush = new SolidColorBrush(theme.SoftBorder);
+            button.Foreground = new SolidColorBrush(theme.Text);
+            button.CornerRadius = new CornerRadius(14);
+        }
+
+        private void SetStatus(string key)
+        {
+            _statusKey = key;
+            ApplyStatusLanguage();
+        }
+
+        private void ApplyStatusLanguage()
+        {
+            StatusText.Text = string.IsNullOrEmpty(_statusKey)
+                ? string.Empty
+                : LocalizationManager.Text(_statusKey);
+        }
+
+        private void RefreshStatus(bool saved)
+        {
+            if (!_loaded)
+            {
+                return;
+            }
+            if (_styles.Count == 0)
+            {
+                SetStatus("SwitchSoundNoAssets");
+            }
+            else if (!string.IsNullOrEmpty(_style) && !_styles.ContainsKey(_style))
+            {
+                SetStatus("SwitchSoundStyleMissing");
+            }
+            else if (_enabled && string.IsNullOrEmpty(_style))
+            {
+                SetStatus("SwitchSoundSelectStyle");
+            }
+            else
+            {
+                SetStatus(saved ? "SwitchSoundSaved" : string.Empty);
+            }
+        }
+
+        private async Task LoadAsync()
+        {
+            try
+            {
+                using (HttpClient client = await LocalServiceAuth.CreateHttpClientAsync())
+                using (HttpResponseMessage response = await client.GetAsync(SettingsUri))
+                {
+                    response.EnsureSuccessStatusCode();
+                    JsonObject json = JsonObject.Parse(await response.Content.ReadAsStringAsync());
+                    JsonObject settings = json.GetNamedObject("settings", new JsonObject());
+                    _enabled = settings.GetNamedBoolean("enabled", false);
+                    _style = settings.GetNamedString("style", string.Empty);
+                    _styles.Clear();
+                    JsonObject styles = json.GetNamedObject("styles", new JsonObject());
+                    foreach (KeyValuePair<string, IJsonValue> pair in styles)
+                    {
+                        if (pair.Value.ValueType != JsonValueType.Array)
+                        {
+                            continue;
+                        }
+                        List<string> weapons = new List<string>();
+                        foreach (IJsonValue weapon in pair.Value.GetArray())
+                        {
+                            if (weapon.ValueType == JsonValueType.String)
+                            {
+                                weapons.Add(weapon.GetString());
+                            }
+                        }
+                        _styles[pair.Key] = weapons;
+                    }
+
+                    _loaded = true;
+                    _suppress = true;
+                    EnabledToggle.IsEnabled = true;
+                    EnabledToggle.IsOn = _enabled;
+                    PopulateStyleSelector();
+                    _suppress = false;
+                    RefreshStatus(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log("Failed to load switch sound settings: " + ex);
+                _loaded = false;
+                _styles.Clear();
+                _suppress = true;
+                EnabledToggle.IsEnabled = false;
+                StyleSelector.Items.Clear();
+                StyleSelector.IsEnabled = false;
+                PreviewWeaponSelector.Items.Clear();
+                PreviewWeaponSelector.IsEnabled = false;
+                PreviewButton.IsEnabled = false;
+                _suppress = false;
+                SetStatus("SwitchSoundServiceUnavailable");
+            }
+        }
+
+        private void PopulateStyleSelector()
+        {
+            _suppress = true;
+            StyleSelector.Items.Clear();
+            StyleSelector.Items.Add(new ComboBoxItem
+            {
+                Content = LocalizationManager.Text("GunshotDisabled"),
+                Tag = "0"
+            });
+            List<string> styleNames = new List<string>(_styles.Keys);
+            styleNames.Sort(StringComparer.OrdinalIgnoreCase);
+            foreach (string style in styleNames)
+            {
+                StyleSelector.Items.Add(new ComboBoxItem { Content = style, Tag = style });
+            }
+            if (!string.IsNullOrEmpty(_style) && !_styles.ContainsKey(_style))
+            {
+                StyleSelector.Items.Add(new ComboBoxItem
+                {
+                    Content = _style + " (" + LocalizationManager.Text("GunshotMissing") + ")",
+                    Tag = _style
+                });
+            }
+            SelectItemByTag(StyleSelector, string.IsNullOrEmpty(_style) ? "0" : _style);
+            StyleSelector.IsEnabled = _loaded && StyleSelector.Items.Count > 1;
+            _suppress = false;
+            PopulatePreviewWeapons();
+        }
+
+        private void PopulatePreviewWeapons()
+        {
+            _suppress = true;
+            PreviewWeaponSelector.Items.Clear();
+            List<string> weapons = new List<string>();
+            if (!string.IsNullOrEmpty(_style) && _styles.ContainsKey(_style))
+            {
+                foreach (string weapon in _styles[_style])
+                {
+                    if (string.Equals(weapon, "common", StringComparison.OrdinalIgnoreCase))
+                    {
+                        weapons.Insert(0, weapon);
+                    }
+                    else
+                    {
+                        weapons.Add(weapon);
+                    }
+                }
+            }
+            foreach (string weapon in weapons)
+            {
+                PreviewWeaponSelector.Items.Add(new ComboBoxItem { Content = weapon, Tag = weapon });
+            }
+            if (PreviewWeaponSelector.Items.Count > 0)
+            {
+                PreviewWeaponSelector.SelectedIndex = 0;
+            }
+            PreviewWeaponSelector.IsEnabled = _loaded && PreviewWeaponSelector.Items.Count > 0;
+            _suppress = false;
+            UpdatePreviewButton();
+        }
+
+        private static void SelectItemByTag(ComboBox box, string tag)
+        {
+            foreach (object entry in box.Items)
+            {
+                ComboBoxItem item = entry as ComboBoxItem;
+                if (item != null && string.Equals(item.Tag as string, tag, StringComparison.Ordinal))
+                {
+                    box.SelectedItem = item;
+                    return;
+                }
+            }
+            box.SelectedIndex = 0;
+        }
+
+        private void UpdatePreviewButton()
+        {
+            PreviewButton.IsEnabled = _loaded
+                && !string.IsNullOrEmpty(_style)
+                && PreviewWeaponSelector.SelectedItem is ComboBoxItem;
+        }
+
+        private async void OnEnabledToggled(object sender, RoutedEventArgs e)
+        {
+            if (_suppress || !_loaded)
+            {
+                return;
+            }
+            _enabled = EnabledToggle.IsOn;
+            if (_enabled && string.IsNullOrEmpty(_style) && StyleSelector.Items.Count > 1)
+            {
+                _suppress = true;
+                StyleSelector.SelectedIndex = 1;
+                _suppress = false;
+                ComboBoxItem item = StyleSelector.SelectedItem as ComboBoxItem;
+                if (item != null && item.Tag is string)
+                {
+                    _style = (string)item.Tag;
+                }
+                PopulatePreviewWeapons();
+            }
+            await SaveAsync();
+        }
+
+        private async void OnStyleSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppress || !_loaded)
+            {
+                return;
+            }
+            ComboBoxItem item = StyleSelector.SelectedItem as ComboBoxItem;
+            string tag = item == null ? "0" : (item.Tag as string ?? "0");
+            _style = tag == "0" ? string.Empty : tag;
+            PopulatePreviewWeapons();
+            await SaveAsync();
+        }
+
+        private void OnPreviewWeaponSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppress || !_loaded)
+            {
+                return;
+            }
+            UpdatePreviewButton();
+        }
+
+        private async Task SaveAsync()
+        {
+            await _saveLock.WaitAsync();
+            try
+            {
+                JsonObject payload = new JsonObject();
+                payload.SetNamedValue("enabled", JsonValue.CreateBooleanValue(_enabled));
+                payload.SetNamedValue("style", JsonValue.CreateStringValue(_style));
+                using (HttpClient client = await LocalServiceAuth.CreateHttpClientAsync())
+                using (HttpStringContent content = new HttpStringContent(
+                    payload.Stringify(), UnicodeEncoding.Utf8, "application/json"))
+                using (HttpResponseMessage response = await client.PostAsync(SettingsUri, content))
+                {
+                    response.EnsureSuccessStatusCode();
+                }
+                RefreshStatus(true);
+            }
+            catch (Exception ex)
+            {
+                App.Log("Failed to save switch sound settings: " + ex);
+                SetStatus("SwitchSoundSyncFailed");
+            }
+            finally
+            {
+                _saveLock.Release();
+            }
+        }
+
+        private async void OnPreviewClick(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(_style))
+            {
+                return;
+            }
+            ComboBoxItem item = PreviewWeaponSelector.SelectedItem as ComboBoxItem;
+            if (item == null || !(item.Tag is string))
+            {
+                return;
+            }
+            string weapon = (string)item.Tag;
+            PreviewButton.IsEnabled = false;
+            try
+            {
+                JsonObject request = new JsonObject();
+                request.SetNamedValue("style", JsonValue.CreateStringValue(_style));
+                request.SetNamedValue("weapon", JsonValue.CreateStringValue(weapon));
+                using (HttpClient client = await LocalServiceAuth.CreateHttpClientAsync())
+                using (HttpStringContent content = new HttpStringContent(
+                    request.Stringify(), UnicodeEncoding.Utf8, "application/json"))
+                using (HttpResponseMessage response = await client.PostAsync(TestUri, content))
+                {
+                    response.EnsureSuccessStatusCode();
+                }
+                SetStatus("SwitchSoundPreviewStarted");
+            }
+            catch (Exception ex)
+            {
+                App.Log("Failed to preview switch sound: " + ex);
+                SetStatus("SwitchSoundPreviewFailed");
+            }
+            finally
+            {
+                UpdatePreviewButton();
+            }
+        }
+
+        private async void OnOpenFolderClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                StorageFolder local = ApplicationData.Current.LocalFolder;
+                StorageFolder folder = await local.CreateFolderAsync("SwitchSounds", CreationCollisionOption.OpenIfExists);
+                bool launched = await Windows.System.Launcher.LaunchFolderAsync(folder);
+                if (!launched)
+                {
+                    SetStatus("SwitchSoundOpenFolderFailed");
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log("Failed to open switch sound folder: " + ex);
+                SetStatus("SwitchSoundOpenFolderFailed");
+            }
+        }
+
+        private async void OnRefreshClick(object sender, RoutedEventArgs e)
+        {
+            await LoadAsync();
+        }
+    }
+}

@@ -381,6 +381,8 @@
 
                     <settings:GunshotSettingsPanel x:Name="GunshotSettingsPanel" />
 
+                    <settings:SwitchSoundSettingsPanel x:Name="SwitchSoundSettingsPanel" />
+
                     <Border x:Name="VoicePackCollectionsCard" Style="{StaticResource SettingsSectionCardStyle}">
                         <StackPanel Spacing="14">
                             <Grid RowSpacing="12">

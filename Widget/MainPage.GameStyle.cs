@@ -109,6 +109,7 @@ namespace KillConfirmGameBar
             ApplyGameStyleSidebarTheme(theme);
             GeneralSettingsOptionsPanel.ApplyTheme(theme);
             GunshotSettingsPanel.ApplyTheme(theme);
+            SwitchSoundSettingsPanel.ApplyTheme(theme);
             ApplyGameAdvancedSettingsPanelTheme();
         }
 

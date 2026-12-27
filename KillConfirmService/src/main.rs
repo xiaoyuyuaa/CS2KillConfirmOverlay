@@ -3,6 +3,7 @@
 mod csgo_legacy;
 mod gun_sound;
 mod soundpack;
+mod switch_sound;
 mod util;
 
 use axum::http::StatusCode;
@@ -52,6 +53,9 @@ use util::event_stream::{
     streak_settings, test_event,
 };
 use gun_sound::api::{gun_sound_settings, set_gun_sound_settings, test_gun_sound};
+use switch_sound::{
+    set_switch_sound_settings, switch_sound_settings, test_switch_sound,
+};
 use util::handler::update;
 use util::logging::{developer_logging_enabled, set_developer_logging_enabled};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
@@ -287,6 +291,7 @@ async fn run() -> Result<()> {
         last_gsi_post_unix_ms: AtomicU64::new(0),
         last_gsi_parse_error_unix_ms: AtomicU64::new(0),
         gun_sound: gun_sound::GunSoundRuntime::new(),
+        switch_sound: switch_sound::SwitchSoundRuntime::new(),
     });
 
     service_log(&format!("active audio device: {}", output_device_name));
@@ -346,6 +351,11 @@ async fn run() -> Result<()> {
             get(gun_sound_settings).post(set_gun_sound_settings),
         )
         .route("/gun-sound/test", post(test_gun_sound))
+        .route(
+            "/switch-sound/settings",
+            get(switch_sound_settings).post(set_switch_sound_settings),
+        )
+        .route("/switch-sound/test", post(test_switch_sound))
         .route("/test/{kill_count}", get(test_event).post(test_event))
         .with_state(app_state.clone())
         // Keep the GSI hot path lean: avoid per-request tracing and only retain timeout protection.
