@@ -2,7 +2,7 @@
 
 KillConfirmGameBar 是一个用于 Counter-Strike 2 的击杀确认 Xbox Game Bar 悬浮窗。它通过 CS2 Game State Integration（GSI）接收游戏状态，播放击杀语音、显示击杀动画，并支持自定义枪声替换和自定义切枪声音。游戏中可按 `Win + G` 打开 Xbox Game Bar。
 
-本仓库从 [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) Fork 而来，当前源码版本为 3.4.0.0。
+本仓库从 [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) Fork 而来，当前源码版本为 3.4.1.0。
 
 本项目使用了 AI 生成的代码。
 
@@ -59,7 +59,7 @@ GunSounds\ak47\my-ak\2.wav
 - 武器变化时播放新武器对应的自定义音效。
 - 换弹、服务启动后的首个样本、回合切换、死亡、观战和复活不会误触发切枪音效。
 - 同一时间选择一个全局风格，对所有武器生效；控制面板提供试听武器选择和试听按钮。
-- 切换左右手持枪时同样播放当前武器的切枪音效。CS2 GSI 不提供左右手状态，因此服务会在 `cs2.exe` 处于前台且本地玩家存活时监听配置的切换左右手按键。默认按键为 `H`，可在控制面板中选择 `H`、`B`、`C`、`F`、`G`、`T`、`V`、`X`、`Mouse4`、`Mouse5`。
+- 切换左右手持枪时同样播放当前武器的切枪音效。CS2 GSI 不提供左右手状态，因此服务会在 `cs2.exe` 处于前台且本地玩家存活时监听配置的切换左右手按键。点击控制面板里的按键按钮后，直接按下任意键盘按键或鼠标侧键即可自动记录（默认 `H`，按 `Esc` 取消，15 秒未按键会自动退出捕获）。
 
 素材目录：
 

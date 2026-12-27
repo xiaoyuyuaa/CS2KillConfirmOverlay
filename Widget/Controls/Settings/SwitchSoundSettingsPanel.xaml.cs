@@ -18,6 +18,7 @@ namespace KillConfirmGameBar.Controls.Settings
     {
         private static readonly Uri SettingsUri = new Uri("http://127.0.0.1:10087/switch-sound/settings");
         private static readonly Uri TestUri = new Uri("http://127.0.0.1:10087/switch-sound/test");
+        private static readonly Uri CaptureUri = new Uri("http://127.0.0.1:10087/switch-sound/capture-key");
 
         private readonly SemaphoreSlim _saveLock = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, List<string>> _styles =
@@ -28,6 +29,7 @@ namespace KillConfirmGameBar.Controls.Settings
         private string _style = string.Empty;
         private bool _handSwitchEnabled = true;
         private int _handSwitchKey = 72;
+        private bool _capturingKey;
         private string _statusKey;
 
         public SwitchSoundSettingsPanel()
@@ -58,6 +60,7 @@ namespace KillConfirmGameBar.Controls.Settings
             HandSwitchHint.Text = LocalizationManager.Text("SwitchSoundHandHint");
             HandSwitchToggle.OffContent = LocalizationManager.Text("Off");
             HandSwitchToggle.OnContent = LocalizationManager.Text("On");
+            UpdateHandSwitchKeyButton();
             PreviewTargetLabel.Text = LocalizationManager.Text("SwitchSoundPreviewTargetLabel");
             PreviewButton.Content = LocalizationManager.Text("SwitchSoundPreview");
             OpenFolderButton.Content = LocalizationManager.Text("SwitchSoundOpenFolder");
@@ -100,6 +103,7 @@ namespace KillConfirmGameBar.Controls.Settings
             ApplyButtonTheme(OpenFolderButton, theme);
             ApplyButtonTheme(RefreshButton, theme);
             ApplyButtonTheme(PreviewButton, theme);
+            ApplyButtonTheme(HandSwitchKeyButton, theme);
             AdvancedEffectsPanelSupport.ApplySoftenedTree(this, theme);
         }
 
@@ -190,10 +194,9 @@ namespace KillConfirmGameBar.Controls.Settings
                     EnabledToggle.IsEnabled = true;
                     EnabledToggle.IsOn = _enabled;
                     HandSwitchToggle.IsEnabled = true;
-                    HandSwitchKeySelector.IsEnabled = true;
+                    HandSwitchKeyButton.IsEnabled = true;
                     HandSwitchToggle.IsOn = _handSwitchEnabled;
-                    SelectItemByTag(HandSwitchKeySelector, _handSwitchKey.ToString());
-                    SyncHandSwitchKeyFromSelector();
+                    UpdateHandSwitchKeyButton();
                     PopulateStyleSelector();
                     _suppress = false;
                     RefreshStatus(false);
@@ -207,7 +210,7 @@ namespace KillConfirmGameBar.Controls.Settings
                 _suppress = true;
                 EnabledToggle.IsEnabled = false;
                 HandSwitchToggle.IsEnabled = false;
-                HandSwitchKeySelector.IsEnabled = false;
+                HandSwitchKeyButton.IsEnabled = false;
                 StyleSelector.Items.Clear();
                 StyleSelector.IsEnabled = false;
                 PreviewWeaponSelector.Items.Clear();
@@ -344,15 +347,49 @@ namespace KillConfirmGameBar.Controls.Settings
             UpdatePreviewButton();
         }
 
-        private void SyncHandSwitchKeyFromSelector()
+        private void UpdateHandSwitchKeyButton()
         {
-            ComboBoxItem item = HandSwitchKeySelector.SelectedItem as ComboBoxItem;
-            int key;
-            if (item != null && item.Tag is string
-                && int.TryParse((string)item.Tag, out key))
+            if (HandSwitchKeyButton == null)
             {
-                _handSwitchKey = key;
+                return;
             }
+            HandSwitchKeyButton.Content = _capturingKey
+                ? LocalizationManager.Text("SwitchSoundPressKey")
+                : FormatVirtualKey(_handSwitchKey);
+        }
+
+        private static string FormatVirtualKey(int vk)
+        {
+            if (vk == 0)
+            {
+                return "-";
+            }
+            if (vk == 5)
+            {
+                return "Mouse4";
+            }
+            if (vk == 6)
+            {
+                return "Mouse5";
+            }
+            if ((vk >= 0x41 && vk <= 0x5A) || (vk >= 0x30 && vk <= 0x39))
+            {
+                return ((char)vk).ToString();
+            }
+            if (vk >= 0x70 && vk <= 0x87)
+            {
+                return "F" + (vk - 0x6F).ToString();
+            }
+            if (vk == 0x20) return "Space";
+            if (vk == 0x09) return "Tab";
+            if (vk == 0x0D) return "Enter";
+            if (vk == 0x08) return "Backspace";
+            if (vk == 0x1B) return "Esc";
+            if (vk == 0x25) return "Left";
+            if (vk == 0x26) return "Up";
+            if (vk == 0x27) return "Right";
+            if (vk == 0x28) return "Down";
+            return "VK 0x" + vk.ToString("X2");
         }
 
         private async void OnHandSwitchToggled(object sender, RoutedEventArgs e)
@@ -365,14 +402,78 @@ namespace KillConfirmGameBar.Controls.Settings
             await SaveAsync();
         }
 
-        private async void OnHandSwitchKeyChanged(object sender, SelectionChangedEventArgs e)
+        private async void OnHandSwitchKeyClick(object sender, RoutedEventArgs e)
         {
-            if (_suppress || !_loaded)
+            if (!_loaded || _capturingKey)
             {
                 return;
             }
-            SyncHandSwitchKeyFromSelector();
-            await SaveAsync();
+            int previousKey = _handSwitchKey;
+            bool previousEnabled = _handSwitchEnabled;
+            _capturingKey = true;
+            HandSwitchKeyButton.IsEnabled = false;
+            UpdateHandSwitchKeyButton();
+            bool completed = false;
+            try
+            {
+                using (HttpClient client = await LocalServiceAuth.CreateHttpClientAsync())
+                using (HttpStringContent content = new HttpStringContent(
+                    "{}", UnicodeEncoding.Utf8, "application/json"))
+                using (HttpResponseMessage response = await client.PostAsync(CaptureUri, content))
+                {
+                    response.EnsureSuccessStatusCode();
+                    for (int i = 0; i < 100; i++)
+                    {
+                        await Task.Delay(150);
+                        try
+                        {
+                            using (HttpResponseMessage poll = await client.GetAsync(SettingsUri))
+                            {
+                                poll.EnsureSuccessStatusCode();
+                                JsonObject json = JsonObject.Parse(await poll.Content.ReadAsStringAsync());
+                                if (json.GetNamedBoolean("capturing_hand_key", false))
+                                {
+                                    continue;
+                                }
+                                JsonObject settings = json.GetNamedObject("settings", new JsonObject());
+                                _handSwitchKey = (int)Math.Round(settings.GetNamedNumber("hand_switch_key", _handSwitchKey));
+                                _handSwitchEnabled = settings.GetNamedBoolean("hand_switch_enabled", _handSwitchEnabled);
+                                _suppress = true;
+                                HandSwitchToggle.IsOn = _handSwitchEnabled;
+                                _suppress = false;
+                                completed = true;
+                                break;
+                            }
+                        }
+                        catch (Exception)
+                        {
+                        }
+                    }
+                }
+                if (!completed)
+                {
+                    SetStatus("SwitchSoundKeyCaptureFailed");
+                }
+                else if (_handSwitchKey != previousKey || _handSwitchEnabled != previousEnabled)
+                {
+                    SetStatus("SwitchSoundKeyCaptured");
+                }
+                else
+                {
+                    SetStatus("SwitchSoundKeyUnchanged");
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log("Failed to capture hand switch key: " + ex);
+                SetStatus("SwitchSoundKeyCaptureFailed");
+            }
+            finally
+            {
+                _capturingKey = false;
+                HandSwitchKeyButton.IsEnabled = _loaded;
+                UpdateHandSwitchKeyButton();
+            }
         }
 
         private async Task SaveAsync()

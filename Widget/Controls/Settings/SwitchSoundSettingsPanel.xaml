@@ -117,21 +117,12 @@
                         VerticalAlignment="Center"
                         Orientation="Horizontal"
                         Spacing="8">
-                        <ComboBox
-                            x:Name="HandSwitchKeySelector"
-                            MinWidth="96"
-                            SelectionChanged="OnHandSwitchKeyChanged">
-                            <ComboBoxItem Content="H" Tag="72" />
-                            <ComboBoxItem Content="B" Tag="66" />
-                            <ComboBoxItem Content="C" Tag="67" />
-                            <ComboBoxItem Content="F" Tag="70" />
-                            <ComboBoxItem Content="G" Tag="71" />
-                            <ComboBoxItem Content="T" Tag="84" />
-                            <ComboBoxItem Content="V" Tag="86" />
-                            <ComboBoxItem Content="X" Tag="88" />
-                            <ComboBoxItem Content="Mouse4" Tag="5" />
-                            <ComboBoxItem Content="Mouse5" Tag="6" />
-                        </ComboBox>
+                        <Button
+                            x:Name="HandSwitchKeyButton"
+                            MinWidth="110"
+                            Padding="10,5"
+                            FontSize="11"
+                            Click="OnHandSwitchKeyClick" />
                         <ToggleSwitch
                             x:Name="HandSwitchToggle"
                             MinWidth="0"

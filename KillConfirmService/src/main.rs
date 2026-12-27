@@ -54,7 +54,8 @@ use util::event_stream::{
 };
 use gun_sound::api::{gun_sound_settings, set_gun_sound_settings, test_gun_sound};
 use switch_sound::{
-    set_switch_sound_settings, switch_sound_settings, test_switch_sound,
+    set_switch_sound_settings, start_hand_switch_capture, switch_sound_settings,
+    test_switch_sound,
 };
 use util::handler::update;
 use util::logging::{developer_logging_enabled, set_developer_logging_enabled};
@@ -357,6 +358,10 @@ async fn run() -> Result<()> {
             get(switch_sound_settings).post(set_switch_sound_settings),
         )
         .route("/switch-sound/test", post(test_switch_sound))
+        .route(
+            "/switch-sound/capture-key",
+            post(start_hand_switch_capture),
+        )
         .route("/test/{kill_count}", get(test_event).post(test_event))
         .with_state(app_state.clone())
         // Keep the GSI hot path lean: avoid per-request tracing and only retain timeout protection.

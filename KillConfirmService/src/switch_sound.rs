@@ -6,7 +6,8 @@ use std::fs;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::State;
@@ -36,6 +37,7 @@ const SETTINGS_FILE_NAME: &str = "switch-sound-settings.json";
 const AUDIO_EXTENSIONS: [&str; 4] = ["wav", "mp3", "ogg", "m4a"];
 const SWITCH_SOUND_OUTPUT_GAIN: f32 = 1.0;
 const DEFAULT_HAND_SWITCH_KEY: u16 = 0x48;
+const HAND_CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
@@ -76,6 +78,7 @@ pub struct SwitchSoundRuntime {
     sounds_root: PathBuf,
     settings: RwLock<SwitchSoundSettings>,
     tracker: Mutex<SwitchTracker>,
+    capturing_hand_key: AtomicBool,
 }
 
 #[derive(Default)]
@@ -94,11 +97,65 @@ impl SwitchTracker {
 pub fn spawn_hand_switch_watcher(app_state: Arc<AppState>) {
     tokio::spawn(async move {
         let mut was_down = false;
+        let mut was_capturing = false;
+        let mut capture_started: Option<Instant> = None;
+        let mut previous_keys = [false; 256];
         loop {
             if app_state.shutdown_tx.receiver_count() == 0 {
                 break;
             }
-            let settings = app_state.switch_sound.settings_snapshot().await;
+            let runtime = &app_state.switch_sound;
+            if runtime.is_capturing_hand_key() {
+                if !was_capturing {
+                    was_capturing = true;
+                    capture_started = Some(Instant::now());
+                    for key in 1..=254u16 {
+                        previous_keys[key as usize] = key_is_down(key);
+                    }
+                }
+
+                let mut captured = None;
+                let mut cancel = false;
+                for key in 1..=254u16 {
+                    let down = key_is_down(key);
+                    let was = previous_keys[key as usize];
+                    previous_keys[key as usize] = down;
+                    if down && !was && is_capture_key(key) {
+                        if key == 0x1B {
+                            cancel = true;
+                        } else {
+                            captured = Some(key);
+                        }
+                        break;
+                    }
+                }
+                if captured.is_some() || cancel {
+                    runtime.finish_hand_switch_capture(captured).await;
+                    was_capturing = false;
+                    capture_started = None;
+                    let settings = runtime.settings_snapshot().await;
+                    was_down = key_is_down(settings.hand_switch_key);
+                    sleep(Duration::from_millis(20)).await;
+                    continue;
+                }
+                let timed_out = capture_started
+                    .map(|started| started.elapsed() >= HAND_CAPTURE_TIMEOUT)
+                    .unwrap_or(false);
+                if timed_out {
+                    runtime.finish_hand_switch_capture(None).await;
+                    was_capturing = false;
+                    capture_started = None;
+                }
+                sleep(Duration::from_millis(10)).await;
+                continue;
+            }
+            if was_capturing {
+                was_capturing = false;
+                capture_started = None;
+                was_down = false;
+            }
+
+            let settings = runtime.settings_snapshot().await;
             let listening = settings.enabled
                 && settings.hand_switch_enabled
                 && settings.hand_switch_key != 0;
@@ -109,12 +166,22 @@ pub fn spawn_hand_switch_watcher(app_state: Arc<AppState>) {
             }
             let down = key_is_down(settings.hand_switch_key);
             if down && !was_down && is_cs2_foreground() {
-                app_state.switch_sound.on_hand_switch(&app_state).await;
+                runtime.on_hand_switch(&app_state).await;
             }
             was_down = down;
             sleep(Duration::from_millis(12)).await;
         }
     });
+}
+
+fn is_capture_key(key: u16) -> bool {
+    if !(1..=254).contains(&key) {
+        return false;
+    }
+    !matches!(
+        key,
+        1 | 2 | 3 | 4 | 16 | 17 | 18 | 20 | 91 | 92 | 160 | 161 | 162 | 163 | 164 | 165
+    )
 }
 
 fn key_is_down(key: u16) -> bool {
@@ -168,11 +235,34 @@ impl SwitchSoundRuntime {
             sounds_root,
             settings: RwLock::new(settings),
             tracker: Mutex::new(SwitchTracker::default()),
+            capturing_hand_key: AtomicBool::new(false),
         })
     }
 
     pub fn sounds_directory(&self) -> &Path {
         &self.sounds_root
+    }
+
+    pub fn is_capturing_hand_key(&self) -> bool {
+        self.capturing_hand_key.load(Ordering::Acquire)
+    }
+
+    pub fn begin_hand_switch_capture(&self) {
+        self.capturing_hand_key.store(true, Ordering::Release);
+    }
+
+    async fn finish_hand_switch_capture(&self, key: Option<u16>) {
+        if let Some(key) = key {
+            let mut settings = self.settings.read().await.clone();
+            settings.hand_switch_key = key;
+            settings.hand_switch_enabled = true;
+            if let Err(error) = save_settings(&self.state_root, &settings) {
+                warn!("failed to save captured hand-switch key: {error}");
+            }
+            *self.settings.write().await = settings;
+            service_log(&format!("hand switch key captured: {key}"));
+        }
+        self.capturing_hand_key.store(false, Ordering::Release);
     }
 
     pub async fn settings_snapshot(&self) -> SwitchSoundSettings {
@@ -466,6 +556,12 @@ pub struct SwitchSoundSettingsResponse {
     pub settings: SwitchSoundSettings,
     pub styles: BTreeMap<String, Vec<String>>,
     pub directory: String,
+    pub capturing_hand_key: bool,
+}
+
+#[derive(Serialize)]
+pub struct HandSwitchCaptureResponse {
+    pub capturing: bool,
 }
 
 #[derive(Deserialize)]
@@ -486,7 +582,16 @@ async fn snapshot(app_state: &Arc<AppState>) -> SwitchSoundSettingsResponse {
         settings: runtime.settings_snapshot().await,
         styles: runtime.catalog().await,
         directory: runtime.sounds_directory().to_string_lossy().to_string(),
+        capturing_hand_key: runtime.is_capturing_hand_key(),
     }
+}
+
+pub async fn start_hand_switch_capture(
+    State(app_state): State<Arc<AppState>>,
+) -> Json<HandSwitchCaptureResponse> {
+    app_state.switch_sound.begin_hand_switch_capture();
+    service_log("hand switch key capture started");
+    Json(HandSwitchCaptureResponse { capturing: true })
 }
 
 pub async fn switch_sound_settings(
@@ -613,6 +718,16 @@ mod tests {
         .normalized()
         .unwrap();
         assert_eq!(normalized.hand_switch_key, 0x48);
+    }
+
+    #[test]
+    fn key_capture_ignores_modifiers_and_primary_mouse_buttons() {
+        for ignored in [1, 2, 3, 4, 16, 17, 18, 20, 91, 92, 160, 161, 162, 163, 164, 165] {
+            assert!(!is_capture_key(ignored), "vk {ignored}");
+        }
+        for accepted in [0x1B, 0x20, 0x41, 0x48, 0x70, 5, 6] {
+            assert!(is_capture_key(accepted), "vk {accepted}");
+        }
     }
 
     #[test]
