@@ -2,7 +2,7 @@
 
 KillConfirmGameBar is a Counter-Strike 2 kill-confirm overlay for Xbox Game Bar. It plays voice lines, shows animated kill effects, replaces gunshot sounds, and can play custom weapon-switch sounds using CS2 Game State Integration (GSI).
 
-This fork is based on [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) and is maintained at [xiaoyuyuaa/CS2KillConfirmOverlay](https://github.com/xiaoyuyuaa/CS2KillConfirmOverlay). The current source version in this fork is 3.4.1.0.
+This fork is based on [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) and is maintained at [xiaoyuyuaa/CS2KillConfirmOverlay](https://github.com/xiaoyuyuaa/CS2KillConfirmOverlay). The current source version in this fork is 3.4.2.0.
 
 This project incorporates AI-generated code.
 

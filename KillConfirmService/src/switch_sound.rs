@@ -178,10 +178,7 @@ fn is_capture_key(key: u16) -> bool {
     if !(1..=254).contains(&key) {
         return false;
     }
-    !matches!(
-        key,
-        1 | 2 | 3 | 4 | 16 | 17 | 18 | 20 | 91 | 92 | 160 | 161 | 162 | 163 | 164 | 165
-    )
+    !matches!(key, 1 | 2 | 3 | 4 | 16 | 17 | 18)
 }
 
 fn key_is_down(key: u16) -> bool {
@@ -721,11 +718,13 @@ mod tests {
     }
 
     #[test]
-    fn key_capture_ignores_modifiers_and_primary_mouse_buttons() {
-        for ignored in [1, 2, 3, 4, 16, 17, 18, 20, 91, 92, 160, 161, 162, 163, 164, 165] {
+    fn key_capture_ignores_primary_mouse_buttons_and_generic_modifiers() {
+        for ignored in [1, 2, 3, 4, 16, 17, 18] {
             assert!(!is_capture_key(ignored), "vk {ignored}");
         }
-        for accepted in [0x1B, 0x20, 0x41, 0x48, 0x70, 5, 6] {
+        for accepted in [
+            0x1B, 0x20, 0x41, 0x48, 0x70, 5, 6, 91, 92, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5,
+        ] {
             assert!(is_capture_key(accepted), "vk {accepted}");
         }
     }

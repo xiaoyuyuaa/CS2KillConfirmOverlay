@@ -389,6 +389,14 @@ namespace KillConfirmGameBar.Controls.Settings
             if (vk == 0x26) return "Up";
             if (vk == 0x27) return "Right";
             if (vk == 0x28) return "Down";
+            if (vk == 0x5B) return LocalizationManager.Text("VkLeftWin");
+            if (vk == 0x5C) return LocalizationManager.Text("VkRightWin");
+            if (vk == 0xA0) return LocalizationManager.Text("VkLeftShift");
+            if (vk == 0xA1) return LocalizationManager.Text("VkRightShift");
+            if (vk == 0xA2) return LocalizationManager.Text("VkLeftCtrl");
+            if (vk == 0xA3) return LocalizationManager.Text("VkRightCtrl");
+            if (vk == 0xA4) return LocalizationManager.Text("VkLeftAlt");
+            if (vk == 0xA5) return LocalizationManager.Text("VkRightAlt");
             return "VK 0x" + vk.ToString("X2");
         }
 
