@@ -297,8 +297,9 @@ impl SwitchSoundRuntime {
         if let Some(path_text) = path.to_str() {
             invalidate_audio_cache(path_text);
         }
+        app_state.gun_sound_player.stop_all();
         app_state
-            .latest_sound
+            .switch_sound_player
             .play(app_state, &path, SWITCH_SOUND_OUTPUT_GAIN)
             .await
             .map_err(|error| format!("failed to play {}: {error}", path.display()))?;
@@ -353,10 +354,11 @@ impl SwitchSoundRuntime {
             "{kind}: {} style={}",
             event.gsi_name, event.style
         ));
+        app_state.gun_sound_player.stop_all();
         let playback_state = Arc::clone(app_state);
         tokio::spawn(async move {
             if let Err(error) = playback_state
-                .latest_sound
+                .switch_sound_player
                 .play(&playback_state, &path, SWITCH_SOUND_OUTPUT_GAIN)
                 .await
             {

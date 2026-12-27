@@ -119,6 +119,63 @@ impl LatestSoundPlayer {
     }
 }
 
+pub(crate) struct ConcurrentSoundPlayer {
+    sinks: Mutex<Vec<Sink>>,
+}
+
+impl ConcurrentSoundPlayer {
+    pub(crate) fn new() -> Self {
+        Self {
+            sinks: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(crate) async fn play(
+        &self,
+        app_state: &Arc<AppState>,
+        path: &Path,
+        gain: f32,
+    ) -> Result<()> {
+        let path_text = path
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("audio path is not valid UTF-8"))?;
+        let bytes = read_audio_bytes(path_text)
+            .await
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        let source = rodio::Decoder::new(BufReader::new(Cursor::new(bytes)))
+            .with_context(|| format!("failed to decode {}", path.display()))?;
+        let mixer = {
+            let stream_handle = app_state.stream_handle.read().await;
+            stream_handle.mixer().to_owned()
+        };
+        let volume = app_state.volume_percent.load(Ordering::Relaxed) as f32 / 100.0;
+        let source = source.amplify(volume.max(0.0) * gain);
+        let mut sinks = self
+            .sinks
+            .lock()
+            .map_err(|_| anyhow::anyhow!("audio channel lock poisoned"))?;
+        sinks.retain(|sink| !sink.empty());
+        while sinks.len() >= 64 {
+            if let Some(oldest) = sinks.first() {
+                oldest.stop();
+            }
+            sinks.remove(0);
+        }
+        let sink = Sink::connect_new(&mixer);
+        sink.append(source);
+        sinks.push(sink);
+        Ok(())
+    }
+
+    pub(crate) fn stop_all(&self) {
+        if let Ok(mut sinks) = self.sinks.lock() {
+            for sink in sinks.drain(..) {
+                sink.stop();
+            }
+        }
+    }
+}
+
 pub async fn warm_audio_cache(app_state: Arc<AppState>) {
     let base_dir = {
         let preset = app_state.preset.read().await;

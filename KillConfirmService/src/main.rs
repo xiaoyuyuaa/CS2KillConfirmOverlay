@@ -293,7 +293,8 @@ async fn run() -> Result<()> {
         last_gsi_parse_error_unix_ms: AtomicU64::new(0),
         gun_sound: gun_sound::GunSoundRuntime::new(),
         switch_sound: switch_sound::SwitchSoundRuntime::new(),
-        latest_sound: soundpack::sound::LatestSoundPlayer::new(),
+        gun_sound_player: soundpack::sound::ConcurrentSoundPlayer::new(),
+        switch_sound_player: soundpack::sound::LatestSoundPlayer::new(),
     });
 
     service_log(&format!("active audio device: {}", output_device_name));

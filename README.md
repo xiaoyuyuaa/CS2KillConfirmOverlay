@@ -2,7 +2,7 @@
 
 KillConfirmGameBar is a Counter-Strike 2 kill-confirm overlay for Xbox Game Bar. It plays voice lines, shows animated kill effects, replaces gunshot sounds, and can play custom weapon-switch sounds using CS2 Game State Integration (GSI).
 
-This fork is based on [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) and is maintained at [xiaoyuyuaa/CS2KillConfirmOverlay](https://github.com/xiaoyuyuaa/CS2KillConfirmOverlay). The current source version in this fork is 3.5.0.0.
+This fork is based on [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) and is maintained at [xiaoyuyuaa/CS2KillConfirmOverlay](https://github.com/xiaoyuyuaa/CS2KillConfirmOverlay). The current source version in this fork is 3.5.1.0.
 
 This project incorporates AI-generated code.
 
@@ -36,7 +36,7 @@ Both audio features are configured from the **Control Panel** (`Kill Confirm Ove
 - Covers 35 weapons: pistols, SMGs, rifles, sniper rifles, shotguns, machine guns, and the Zeus x27.
 - Supports a master switch, an original-sound ratio, a volume-recovery time, per-weapon style selection, and preview playback.
 - Full-auto bursts keep part of the original shot as a rhythm layer, matching the behavior of the reference implementation.
-- Custom gunshot and switch-sound playback is latest-wins: when a new sound starts, the previous playing sound is stopped immediately instead of overlapping or sounding cut off.
+- Gunshot replacement samples do not cut each other off: each shot can finish and overlapping shots play together. A switch sound forcibly interrupts all currently playing gunshots and the previous switch sound, then plays the latest switch sample.
 - The held weapon still comes from GSI, so weapon recognition follows the game's reported active weapon.
 
 Put audio files here:

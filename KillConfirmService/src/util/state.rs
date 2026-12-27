@@ -10,7 +10,7 @@ use tokio::sync::{Mutex, Notify, RwLock, broadcast};
 use crate::gun_sound::GunSoundRuntime;
 use crate::switch_sound::SwitchSoundRuntime;
 use crate::soundpack::Preset;
-use crate::soundpack::sound::LatestSoundPlayer;
+use crate::soundpack::sound::{ConcurrentSoundPlayer, LatestSoundPlayer};
 
 use super::Args;
 
@@ -447,7 +447,8 @@ pub struct AppState {
     pub last_gsi_parse_error_unix_ms: AtomicU64,
     pub gun_sound: Arc<GunSoundRuntime>,
     pub switch_sound: Arc<SwitchSoundRuntime>,
-    pub(crate) latest_sound: LatestSoundPlayer,
+    pub(crate) gun_sound_player: ConcurrentSoundPlayer,
+    pub(crate) switch_sound_player: LatestSoundPlayer,
 }
 
 #[cfg(test)]

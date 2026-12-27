@@ -2,7 +2,7 @@
 
 KillConfirmGameBar 是一个用于 Counter-Strike 2 的击杀确认 Xbox Game Bar 悬浮窗。它通过 CS2 Game State Integration（GSI）接收游戏状态，播放击杀语音、显示击杀动画，并支持自定义枪声替换和自定义切枪声音。游戏中可按 `Win + G` 打开 Xbox Game Bar。
 
-本仓库从 [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) Fork 而来，当前源码版本为 3.5.0.0。
+本仓库从 [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) Fork 而来，当前源码版本为 3.5.1.0。
 
 本项目使用了 AI 生成的代码。
 
@@ -36,7 +36,7 @@ KillConfirmGameBar 是一个用于 Counter-Strike 2 的击杀确认 Xbox Game Ba
 - 覆盖 35 把武器：手枪、冲锋枪、步枪、狙击枪、霰弹枪、机枪和宙斯 x27。
 - 支持总开关、原声保留比例、音量恢复时间、逐武器风格选择和试听。
 - 全自动扫射会保留部分原声作为节奏骨架。
-- 枪声和切枪声音都使用“最新声音抢占”方式播放：新声音开始时立即停止上一条正在播放的声音，避免重叠或中断感。
+- 枪声之间不会互相打断：每条枪声都可以完整播放，多条枪声可以同时播放。切枪声音会强制打断当前所有正在播放的枪声以及上一条切枪声，然后播放最新的切枪声音。
 - 当前手持武器仍然来自 GSI，武器识别跟随游戏上报的当前武器。
 
 素材目录：

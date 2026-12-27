@@ -199,7 +199,7 @@ impl GunSoundRuntime {
             .pick_variant(profile.id, &style)
             .unwrap_or_else(|| files[0].clone());
         app_state
-            .latest_sound
+            .gun_sound_player
             .play(app_state, &path, GUN_SOUND_OUTPUT_GAIN)
             .await
             .map_err(|error| format!("failed to play {}: {error}", path.display()))?;
@@ -286,7 +286,7 @@ impl GunSoundRuntime {
         let playback_state = Arc::clone(app_state);
         tokio::spawn(async move {
             if let Err(error) = playback_state
-                .latest_sound
+                .gun_sound_player
                 .play(&playback_state, &path, GUN_SOUND_OUTPUT_GAIN)
                 .await
             {
