@@ -2,7 +2,7 @@
 
 KillConfirmGameBar 是一个用于 Counter-Strike 2 的击杀确认 Xbox Game Bar 悬浮窗。它通过 CS2 Game State Integration（GSI）接收游戏状态，播放击杀语音、显示击杀动画，并支持自定义枪声替换和自定义切枪声音。游戏中可按 `Win + G` 打开 Xbox Game Bar。
 
-本仓库从 [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) Fork 而来，当前源码版本为 3.4.2.0。
+本仓库从 [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) Fork 而来，当前源码版本为 3.5.0.0。
 
 本项目使用了 AI 生成的代码。
 
@@ -31,12 +31,13 @@ KillConfirmGameBar 是一个用于 Counter-Strike 2 的击杀确认 Xbox Game Ba
 
 ### 枪声替换
 
-- 通过 CS2 GSI 中当前武器的 `player.weapons[*].ammo_clip` 是否减少来判断开火。
+- 在 `cs2.exe` 处于前台、本地玩家存活且手持受支持武器时，按下鼠标左键立即播放对应枪声，不再等待 GSI 的 `ammo_clip` 减少；全自动武器按住左键时会按射速连续播放。
 - 开火时短暂压低 `cs2.exe` 音频会话的音量，再播放选定的替换枪声。
 - 覆盖 35 把武器：手枪、冲锋枪、步枪、狙击枪、霰弹枪、机枪和宙斯 x27。
 - 支持总开关、原声保留比例、音量恢复时间、逐武器风格选择和试听。
 - 全自动扫射会保留部分原声作为节奏骨架。
-- 由于依赖 GSI，检测发生在开火之后，首发最开头可能有极短的原声漏出。
+- 枪声和切枪声音都使用“最新声音抢占”方式播放：新声音开始时立即停止上一条正在播放的声音，避免重叠或中断感。
+- 当前手持武器仍然来自 GSI，武器识别跟随游戏上报的当前武器。
 
 素材目录：
 
@@ -60,6 +61,7 @@ GunSounds\ak47\my-ak\2.wav
 - 换弹、服务启动后的首个样本、回合切换、死亡、观战和复活不会误触发切枪音效。
 - 同一时间选择一个全局风格，对所有武器生效；控制面板提供试听武器选择和试听按钮。
 - 切换左右手持枪时同样播放当前武器的切枪音效。CS2 GSI 不提供左右手状态，因此服务会在 `cs2.exe` 处于前台且本地玩家存活时监听配置的切换左右手按键。点击控制面板里的按键按钮后，直接按下任意键盘按键或鼠标侧键即可自动记录（默认 `H`，按 `Esc` 取消，15 秒未按键会自动退出捕获）。
+- 支持从玩家 cfg 自动识别换手按键。点击“选择 cfg 并识别”可以手动选择 `.cfg` 文件，点击“自动识别 CS2 cfg”会扫描 CS2 的 cfg 目录。解析器支持 `switchhands`、`toggle cl_righthand`、`cl_righthand`、`bindtoggle ... cl_righthand` 以及指向这些命令的别名；识别到的所有按键都会录入。手动按键捕获入口仍然保留，手动捕获会覆盖自动识别的多键列表。
 
 素材目录：
 
@@ -173,7 +175,7 @@ https://github.com/st0nie/gsi-cs2-rs/blob/main/gsi_cfg/gamestate_integration_fas
 - 每个语音包里的 `sound.lua` 控制语音播放逻辑。
 - 请只安装来自可信来源的语音包和自定义音频。
 - 测试签名文件只用于开发构建。正式发布建议使用正式证书或可信签名服务。
-- 枪声替换和切枪音效只使用 GSI 和 Windows 正常音频 API，不读写 CS2 内存、不打补丁、不修改游戏文件，也不注入游戏进程。
+- 枪声替换和切枪音效使用 GSI、Windows 全局按键状态（`GetAsyncKeyState`）和 Windows 正常音频 API。cfg 导入只读取所选 cfg 文件或 CS2 的 cfg 目录。不读写 CS2 内存、不打补丁、不修改游戏文件，也不注入游戏进程。
 
 ## 致谢
 

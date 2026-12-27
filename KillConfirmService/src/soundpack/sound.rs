@@ -3,11 +3,11 @@ use std::{
     io::{BufReader, Cursor},
     path::Path,
     sync::atomic::Ordering,
-    sync::{Arc, OnceLock, RwLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
 };
 
 use anyhow::{Context, Result};
-use rodio::{Source, mixer};
+use rodio::{Sink, Source, mixer};
 use tokio::{
     task::JoinSet,
     time::{Duration, sleep},
@@ -74,26 +74,49 @@ pub(crate) async fn read_audio_bytes(file_name: &str) -> Result<Arc<[u8]>> {
     Ok(bytes)
 }
 
-pub(crate) async fn play_audio_file(
-    app_state: &Arc<AppState>,
-    path: &Path,
-    gain: f32,
-) -> Result<()> {
-    let path_text = path
-        .to_str()
-        .ok_or_else(|| anyhow::anyhow!("audio path is not valid UTF-8"))?;
-    let bytes = read_audio_bytes(path_text)
-        .await
-        .with_context(|| format!("failed to read {}", path.display()))?;
-    let source = rodio::Decoder::new(BufReader::new(Cursor::new(bytes)))
-        .with_context(|| format!("failed to decode {}", path.display()))?;
-    let mixer = {
-        let stream_handle = app_state.stream_handle.read().await;
-        stream_handle.mixer().to_owned()
-    };
-    let volume = app_state.volume_percent.load(Ordering::Relaxed) as f32 / 100.0;
-    mixer.add(source.amplify(volume.max(0.0) * gain));
-    Ok(())
+pub(crate) struct LatestSoundPlayer {
+    slot: Mutex<Option<Sink>>,
+}
+
+impl LatestSoundPlayer {
+    pub(crate) fn new() -> Self {
+        Self {
+            slot: Mutex::new(None),
+        }
+    }
+
+    pub(crate) async fn play(
+        &self,
+        app_state: &Arc<AppState>,
+        path: &Path,
+        gain: f32,
+    ) -> Result<()> {
+        let path_text = path
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("audio path is not valid UTF-8"))?;
+        let bytes = read_audio_bytes(path_text)
+            .await
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        let source = rodio::Decoder::new(BufReader::new(Cursor::new(bytes)))
+            .with_context(|| format!("failed to decode {}", path.display()))?;
+        let mixer = {
+            let stream_handle = app_state.stream_handle.read().await;
+            stream_handle.mixer().to_owned()
+        };
+        let volume = app_state.volume_percent.load(Ordering::Relaxed) as f32 / 100.0;
+        let source = source.amplify(volume.max(0.0) * gain);
+        let mut slot = self
+            .slot
+            .lock()
+            .map_err(|_| anyhow::anyhow!("audio channel lock poisoned"))?;
+        if let Some(previous) = slot.take() {
+            previous.stop();
+        }
+        let sink = Sink::connect_new(&mixer);
+        sink.append(source);
+        *slot = Some(sink);
+        Ok(())
+    }
 }
 
 pub async fn warm_audio_cache(app_state: Arc<AppState>) {

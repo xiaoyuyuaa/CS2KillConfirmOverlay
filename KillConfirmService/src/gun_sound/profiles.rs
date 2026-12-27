@@ -6,7 +6,6 @@ use serde::Serialize;
 
 pub const FULL_AUTO_GATE_SCALE: f32 = 0.5;
 pub const GATE_CEILING_SECONDS: f32 = 0.060;
-pub const MAX_SHOTS_PER_PACKET: u16 = 3;
 pub const MAX_GUN_SOUND_VARIANTS: usize = 5;
 pub const DEFAULT_DUCK_RATIO: f32 = 0.18;
 pub const DEFAULT_RELEASE_MS: u32 = 120;

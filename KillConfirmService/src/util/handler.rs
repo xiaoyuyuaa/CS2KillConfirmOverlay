@@ -243,7 +243,7 @@ pub async fn update(
         }
     };
 
-    crate::gun_sound::GunSoundRuntime::observe_gsi(&app_state.gun_sound, &app_state, &data).await;
+    crate::gun_sound::GunSoundRuntime::observe_gsi(&app_state.gun_sound, &data).await;
     crate::switch_sound::SwitchSoundRuntime::observe_gsi(
         &app_state.switch_sound,
         &app_state,

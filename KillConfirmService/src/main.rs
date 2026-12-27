@@ -54,8 +54,8 @@ use util::event_stream::{
 };
 use gun_sound::api::{gun_sound_settings, set_gun_sound_settings, test_gun_sound};
 use switch_sound::{
-    set_switch_sound_settings, start_hand_switch_capture, switch_sound_settings,
-    test_switch_sound,
+    import_hand_switch_cfg, set_switch_sound_settings, start_hand_switch_capture,
+    switch_sound_settings, test_switch_sound,
 };
 use util::handler::update;
 use util::logging::{developer_logging_enabled, set_developer_logging_enabled};
@@ -293,9 +293,11 @@ async fn run() -> Result<()> {
         last_gsi_parse_error_unix_ms: AtomicU64::new(0),
         gun_sound: gun_sound::GunSoundRuntime::new(),
         switch_sound: switch_sound::SwitchSoundRuntime::new(),
+        latest_sound: soundpack::sound::LatestSoundPlayer::new(),
     });
 
     service_log(&format!("active audio device: {}", output_device_name));
+    gun_sound::spawn_fire_watcher(app_state.clone());
     switch_sound::spawn_hand_switch_watcher(app_state.clone());
 
     let watcher_state = app_state.clone();
@@ -362,6 +364,7 @@ async fn run() -> Result<()> {
             "/switch-sound/capture-key",
             post(start_hand_switch_capture),
         )
+        .route("/switch-sound/import-cfg", post(import_hand_switch_cfg))
         .route("/test/{kill_count}", get(test_event).post(test_event))
         .with_state(app_state.clone())
         // Keep the GSI hot path lean: avoid per-request tracing and only retain timeout protection.

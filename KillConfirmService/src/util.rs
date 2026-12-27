@@ -3,6 +3,7 @@ pub use args::Args;
 pub mod auth;
 pub mod event_stream;
 pub mod handler;
+pub mod input;
 pub mod logging;
 pub mod money_delta;
 pub mod money_rules;

@@ -1119,7 +1119,7 @@ fn soundpack_display_name(preset_name: &str) -> &'static str {
         .unwrap_or("custom")
 }
 
-fn detect_cs2_root() -> Option<PathBuf> {
+pub(crate) fn detect_cs2_root() -> Option<PathBuf> {
     detect_counter_strike_root(GsiGameVersion::Cs2)
 }
 

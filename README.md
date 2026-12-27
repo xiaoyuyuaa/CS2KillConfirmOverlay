@@ -2,7 +2,7 @@
 
 KillConfirmGameBar is a Counter-Strike 2 kill-confirm overlay for Xbox Game Bar. It plays voice lines, shows animated kill effects, replaces gunshot sounds, and can play custom weapon-switch sounds using CS2 Game State Integration (GSI).
 
-This fork is based on [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) and is maintained at [xiaoyuyuaa/CS2KillConfirmOverlay](https://github.com/xiaoyuyuaa/CS2KillConfirmOverlay). The current source version in this fork is 3.4.2.0.
+This fork is based on [eachkinji/CS2KillConfirmOverlay](https://github.com/eachkinji/CS2KillConfirmOverlay) and is maintained at [xiaoyuyuaa/CS2KillConfirmOverlay](https://github.com/xiaoyuyuaa/CS2KillConfirmOverlay). The current source version in this fork is 3.5.0.0.
 
 This project incorporates AI-generated code.
 
@@ -31,12 +31,13 @@ Both audio features are configured from the **Control Panel** (`Kill Confirm Ove
 
 ### Gunshot replacement
 
-- Detects shots by watching `player.weapons[*].ammo_clip` for the currently held weapon in CS2 GSI data.
+- Detects shots from your left mouse button while `cs2.exe` is in the foreground, the local player is alive, and a supported weapon is being held. It no longer waits for the GSI `ammo_clip` drop, so playback starts immediately; automatic weapons repeat while the button is held at their fire rate.
 - Briefly lowers the `cs2.exe` audio session's volume and plays the selected replacement sample through the local service.
 - Covers 35 weapons: pistols, SMGs, rifles, sniper rifles, shotguns, machine guns, and the Zeus x27.
 - Supports a master switch, an original-sound ratio, a volume-recovery time, per-weapon style selection, and preview playback.
 - Full-auto bursts keep part of the original shot as a rhythm layer, matching the behavior of the reference implementation.
-- Because detection happens after GSI reports the shot, a very short part of the first shot's attack can still be heard.
+- Custom gunshot and switch-sound playback is latest-wins: when a new sound starts, the previous playing sound is stopped immediately instead of overlapping or sounding cut off.
+- The held weapon still comes from GSI, so weapon recognition follows the game's reported active weapon.
 
 Put audio files here:
 
@@ -59,7 +60,8 @@ Supported formats are WAV, MP3, OGG, and M4A. Up to five files in a style folder
 - Plays the sound for the new weapon when a switch happens.
 - Reloading, the first sample after startup, round changes, death, spectator mode, and respawn do not trigger a switch sound.
 - One selected style applies to all weapons; the Control Panel provides a preview-target selector and preview button.
-- Switching the viewmodel between left and right hands also plays the current weapon's switch sound. CS2 GSI does not expose the hand state, so the service listens for the configured hand-switch key while `cs2.exe` is in the foreground and the local player is alive. Click the key button in the Control Panel and press any keyboard key or mouse side button to record it automatically (default `H`; `Esc` cancels capture, and capture times out after 15 seconds).
+- Switching the viewmodel between left and right hands also plays the current weapon's switch sound. CS2 GSI does not expose the hand state, so the service listens for the configured hand-switch keys while `cs2.exe` is in the foreground and the local player is alive. Click the key button in the Control Panel and press any keyboard key or mouse side button to record it automatically (default `H`; `Esc` cancels capture, and capture times out after 15 seconds).
+- The hand-switch key can be imported from a player cfg. Use **Select cfg and detect** to choose a `.cfg` file, or **Auto detect CS2 cfg** to scan the CS2 cfg folder. The parser recognizes `switchhands`, `toggle cl_righthand`, `cl_righthand`, `bindtoggle ... cl_righthand`, and aliases that lead to them, and records every matched key. Manual key capture remains available and overrides the imported key list.
 
 Put audio files here:
 
@@ -174,7 +176,7 @@ Generated package-ready files are refreshed from `SourceAssets` during the build
 - Voice-pack behavior is controlled by `sound.lua` files inside each sound pack.
 - Only install sound packs and custom audio from sources you trust.
 - Test signing files are for development builds only. Public releases should be signed with a proper release certificate or trusted signing service.
-- Gunshot replacement and switch sounds use GSI and normal Windows audio APIs. They do not read or write CS2 memory, patch game files, or inject into the game process.
+- Gunshot replacement and switch sounds use GSI, Windows global input state (`GetAsyncKeyState`), and normal Windows audio APIs. CFG import reads only the selected cfg file or CS2's cfg folder. The app does not read or write CS2 memory, patch game files, or inject into the game process.
 
 ## Credits
 

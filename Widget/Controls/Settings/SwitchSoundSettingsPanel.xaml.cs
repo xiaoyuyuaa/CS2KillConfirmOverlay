@@ -6,6 +6,7 @@ using KillConfirmGameBar.Controls.GameStyles;
 using KillConfirmGameBar.Services;
 using Windows.Data.Json;
 using Windows.Storage;
+using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
@@ -19,6 +20,7 @@ namespace KillConfirmGameBar.Controls.Settings
         private static readonly Uri SettingsUri = new Uri("http://127.0.0.1:10087/switch-sound/settings");
         private static readonly Uri TestUri = new Uri("http://127.0.0.1:10087/switch-sound/test");
         private static readonly Uri CaptureUri = new Uri("http://127.0.0.1:10087/switch-sound/capture-key");
+        private static readonly Uri ImportCfgUri = new Uri("http://127.0.0.1:10087/switch-sound/import-cfg");
 
         private readonly SemaphoreSlim _saveLock = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, List<string>> _styles =
@@ -29,6 +31,7 @@ namespace KillConfirmGameBar.Controls.Settings
         private string _style = string.Empty;
         private bool _handSwitchEnabled = true;
         private int _handSwitchKey = 72;
+        private readonly List<int> _handSwitchKeys = new List<int>();
         private bool _capturingKey;
         private string _statusKey;
 
@@ -60,6 +63,8 @@ namespace KillConfirmGameBar.Controls.Settings
             HandSwitchHint.Text = LocalizationManager.Text("SwitchSoundHandHint");
             HandSwitchToggle.OffContent = LocalizationManager.Text("Off");
             HandSwitchToggle.OnContent = LocalizationManager.Text("On");
+            ImportCfgButton.Content = LocalizationManager.Text("SwitchSoundImportCfg");
+            AutoCfgButton.Content = LocalizationManager.Text("SwitchSoundAutoCfg");
             UpdateHandSwitchKeyButton();
             PreviewTargetLabel.Text = LocalizationManager.Text("SwitchSoundPreviewTargetLabel");
             PreviewButton.Content = LocalizationManager.Text("SwitchSoundPreview");
@@ -104,6 +109,8 @@ namespace KillConfirmGameBar.Controls.Settings
             ApplyButtonTheme(RefreshButton, theme);
             ApplyButtonTheme(PreviewButton, theme);
             ApplyButtonTheme(HandSwitchKeyButton, theme);
+            ApplyButtonTheme(ImportCfgButton, theme);
+            ApplyButtonTheme(AutoCfgButton, theme);
             AdvancedEffectsPanelSupport.ApplySoftenedTree(this, theme);
         }
 
@@ -170,6 +177,7 @@ namespace KillConfirmGameBar.Controls.Settings
                     _style = settings.GetNamedString("style", string.Empty);
                     _handSwitchEnabled = settings.GetNamedBoolean("hand_switch_enabled", true);
                     _handSwitchKey = (int)Math.Round(settings.GetNamedNumber("hand_switch_key", 72));
+                    ReadHandSwitchKeys(settings);
                     _styles.Clear();
                     JsonObject styles = json.GetNamedObject("styles", new JsonObject());
                     foreach (KeyValuePair<string, IJsonValue> pair in styles)
@@ -195,6 +203,8 @@ namespace KillConfirmGameBar.Controls.Settings
                     EnabledToggle.IsOn = _enabled;
                     HandSwitchToggle.IsEnabled = true;
                     HandSwitchKeyButton.IsEnabled = true;
+                    ImportCfgButton.IsEnabled = true;
+                    AutoCfgButton.IsEnabled = true;
                     HandSwitchToggle.IsOn = _handSwitchEnabled;
                     UpdateHandSwitchKeyButton();
                     PopulateStyleSelector();
@@ -211,6 +221,8 @@ namespace KillConfirmGameBar.Controls.Settings
                 EnabledToggle.IsEnabled = false;
                 HandSwitchToggle.IsEnabled = false;
                 HandSwitchKeyButton.IsEnabled = false;
+                ImportCfgButton.IsEnabled = false;
+                AutoCfgButton.IsEnabled = false;
                 StyleSelector.Items.Clear();
                 StyleSelector.IsEnabled = false;
                 PreviewWeaponSelector.Items.Clear();
@@ -347,15 +359,66 @@ namespace KillConfirmGameBar.Controls.Settings
             UpdatePreviewButton();
         }
 
+        private void ReadHandSwitchKeys(JsonObject settings)
+        {
+            _handSwitchKeys.Clear();
+            JsonArray keys = settings.GetNamedArray("hand_switch_keys", new JsonArray());
+            foreach (IJsonValue value in keys)
+            {
+                if (value.ValueType != JsonValueType.Number)
+                {
+                    continue;
+                }
+                int key = (int)Math.Round(value.GetNumber());
+                if (key > 0 && key <= 254 && !_handSwitchKeys.Contains(key))
+                {
+                    _handSwitchKeys.Add(key);
+                }
+            }
+        }
+
+        private List<int> EffectiveHandSwitchKeys()
+        {
+            if (_handSwitchKeys.Count > 0)
+            {
+                return new List<int>(_handSwitchKeys);
+            }
+            if (_handSwitchKey > 0)
+            {
+                return new List<int> { _handSwitchKey };
+            }
+            return new List<int>();
+        }
+
         private void UpdateHandSwitchKeyButton()
         {
             if (HandSwitchKeyButton == null)
             {
                 return;
             }
-            HandSwitchKeyButton.Content = _capturingKey
-                ? LocalizationManager.Text("SwitchSoundPressKey")
-                : FormatVirtualKey(_handSwitchKey);
+            if (_capturingKey)
+            {
+                HandSwitchKeyButton.Content = LocalizationManager.Text("SwitchSoundPressKey");
+                ToolTipService.SetToolTip(HandSwitchKeyButton, null);
+                return;
+            }
+            List<int> keys = EffectiveHandSwitchKeys();
+            List<string> names = new List<string>();
+            foreach (int key in keys)
+            {
+                names.Add(FormatVirtualKey(key));
+            }
+            string full = names.Count == 0 ? "-" : string.Join(", ", names);
+            if (names.Count > 3)
+            {
+                HandSwitchKeyButton.Content =
+                    string.Join(", ", names.GetRange(0, 3)) + " +" + (names.Count - 3);
+            }
+            else
+            {
+                HandSwitchKeyButton.Content = full;
+            }
+            ToolTipService.SetToolTip(HandSwitchKeyButton, full);
         }
 
         private static string FormatVirtualKey(int vk)
@@ -389,6 +452,9 @@ namespace KillConfirmGameBar.Controls.Settings
             if (vk == 0x26) return "Up";
             if (vk == 0x27) return "Right";
             if (vk == 0x28) return "Down";
+            if (vk == 0x10) return LocalizationManager.Text("VkShift");
+            if (vk == 0x11) return LocalizationManager.Text("VkCtrl");
+            if (vk == 0x12) return LocalizationManager.Text("VkAlt");
             if (vk == 0x5B) return LocalizationManager.Text("VkLeftWin");
             if (vk == 0x5C) return LocalizationManager.Text("VkRightWin");
             if (vk == 0xA0) return LocalizationManager.Text("VkLeftShift");
@@ -417,6 +483,7 @@ namespace KillConfirmGameBar.Controls.Settings
                 return;
             }
             int previousKey = _handSwitchKey;
+            int previousKeyCount = _handSwitchKeys.Count;
             bool previousEnabled = _handSwitchEnabled;
             _capturingKey = true;
             HandSwitchKeyButton.IsEnabled = false;
@@ -446,6 +513,7 @@ namespace KillConfirmGameBar.Controls.Settings
                                 JsonObject settings = json.GetNamedObject("settings", new JsonObject());
                                 _handSwitchKey = (int)Math.Round(settings.GetNamedNumber("hand_switch_key", _handSwitchKey));
                                 _handSwitchEnabled = settings.GetNamedBoolean("hand_switch_enabled", _handSwitchEnabled);
+                                ReadHandSwitchKeys(settings);
                                 _suppress = true;
                                 HandSwitchToggle.IsOn = _handSwitchEnabled;
                                 _suppress = false;
@@ -462,7 +530,9 @@ namespace KillConfirmGameBar.Controls.Settings
                 {
                     SetStatus("SwitchSoundKeyCaptureFailed");
                 }
-                else if (_handSwitchKey != previousKey || _handSwitchEnabled != previousEnabled)
+                else if (_handSwitchKey != previousKey
+                    || _handSwitchKeys.Count != previousKeyCount
+                    || _handSwitchEnabled != previousEnabled)
                 {
                     SetStatus("SwitchSoundKeyCaptured");
                 }
@@ -480,7 +550,114 @@ namespace KillConfirmGameBar.Controls.Settings
             {
                 _capturingKey = false;
                 HandSwitchKeyButton.IsEnabled = _loaded;
+                ImportCfgButton.IsEnabled = _loaded;
+                AutoCfgButton.IsEnabled = _loaded;
                 UpdateHandSwitchKeyButton();
+            }
+        }
+
+        private async void OnImportCfgClick(object sender, RoutedEventArgs e)
+        {
+            if (!_loaded || _capturingKey)
+            {
+                return;
+            }
+            try
+            {
+                FileOpenPicker picker = new FileOpenPicker
+                {
+                    SuggestedStartLocation = PickerLocationId.ComputerFolder,
+                    ViewMode = PickerViewMode.List
+                };
+                picker.FileTypeFilter.Add(".cfg");
+                StorageFile file = await picker.PickSingleFileAsync();
+                if (file == null)
+                {
+                    return;
+                }
+                await ImportCfgAsync(file.Path);
+            }
+            catch (Exception ex)
+            {
+                App.Log("Failed to pick cfg file: " + ex);
+                SetStatus("SwitchSoundCfgFailed");
+            }
+        }
+
+        private async void OnAutoCfgClick(object sender, RoutedEventArgs e)
+        {
+            if (!_loaded || _capturingKey)
+            {
+                return;
+            }
+            await ImportCfgAsync(null);
+        }
+
+        private async Task ImportCfgAsync(string path)
+        {
+            ImportCfgButton.IsEnabled = false;
+            AutoCfgButton.IsEnabled = false;
+            try
+            {
+                JsonObject payload = new JsonObject();
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    payload.SetNamedValue("path", JsonValue.CreateStringValue(path));
+                }
+                using (HttpClient client = await LocalServiceAuth.CreateHttpClientAsync())
+                using (HttpStringContent content = new HttpStringContent(
+                    payload.Stringify(), UnicodeEncoding.Utf8, "application/json"))
+                using (HttpResponseMessage response = await client.PostAsync(ImportCfgUri, content))
+                {
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        App.Log("CFG import failed: " + (int)response.StatusCode + " " + await response.Content.ReadAsStringAsync());
+                        SetStatus(string.IsNullOrWhiteSpace(path) ? "SwitchSoundCfgAutoFailed" : "SwitchSoundCfgFailed");
+                        return;
+                    }
+                    JsonObject json = JsonObject.Parse(await response.Content.ReadAsStringAsync());
+                    if (!json.GetNamedBoolean("imported", false))
+                    {
+                        SetStatus("SwitchSoundCfgNoKeys");
+                        return;
+                    }
+                    JsonArray keys = json.GetNamedArray("keys", new JsonArray());
+                    _handSwitchKeys.Clear();
+                    foreach (IJsonValue value in keys)
+                    {
+                        if (value.ValueType != JsonValueType.Number)
+                        {
+                            continue;
+                        }
+                        int key = (int)Math.Round(value.GetNumber());
+                        if (key > 0 && key <= 254 && !_handSwitchKeys.Contains(key))
+                        {
+                            _handSwitchKeys.Add(key);
+                        }
+                    }
+                    if (_handSwitchKeys.Count == 0)
+                    {
+                        SetStatus("SwitchSoundCfgNoKeys");
+                        return;
+                    }
+                    _handSwitchKey = _handSwitchKeys[0];
+                    _handSwitchEnabled = true;
+                    _suppress = true;
+                    HandSwitchToggle.IsOn = true;
+                    _suppress = false;
+                    UpdateHandSwitchKeyButton();
+                    SetStatus("SwitchSoundCfgImported");
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log("Failed to import cfg: " + ex);
+                SetStatus("SwitchSoundCfgFailed");
+            }
+            finally
+            {
+                ImportCfgButton.IsEnabled = _loaded;
+                AutoCfgButton.IsEnabled = _loaded;
             }
         }
 
@@ -494,6 +671,12 @@ namespace KillConfirmGameBar.Controls.Settings
                 payload.SetNamedValue("style", JsonValue.CreateStringValue(_style));
                 payload.SetNamedValue("hand_switch_enabled", JsonValue.CreateBooleanValue(_handSwitchEnabled));
                 payload.SetNamedValue("hand_switch_key", JsonValue.CreateNumberValue(_handSwitchKey));
+                JsonArray handKeys = new JsonArray();
+                foreach (int key in _handSwitchKeys)
+                {
+                    handKeys.Add(JsonValue.CreateNumberValue(key));
+                }
+                payload.SetNamedValue("hand_switch_keys", handKeys);
                 using (HttpClient client = await LocalServiceAuth.CreateHttpClientAsync())
                 using (HttpStringContent content = new HttpStringContent(
                     payload.Stringify(), UnicodeEncoding.Utf8, "application/json"))

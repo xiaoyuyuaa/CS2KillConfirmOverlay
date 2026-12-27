@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// GSI gunshot detection and replacement playback adapted from cs2-customizer
+// Gunshot profiles and ducking playback adapted from cs2-customizer
 // (GPL-3.0-or-later): https://github.com/gufan0000/cs2-customizer
 
 pub mod api;
@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
 use gsi_cs2::Body;
 use gsi_cs2::player::{Activity, Player};
 use gsi_cs2::weapon::WeaponState;
@@ -20,14 +19,14 @@ use tokio::sync::{Mutex, RwLock};
 use tokio::time::sleep;
 use tracing::{debug, warn};
 
-use crate::soundpack::sound::{invalidate_audio_cache, play_audio_file, read_audio_bytes};
+use crate::soundpack::sound::{invalidate_audio_cache, read_audio_bytes};
+use crate::util::input::{is_process_foreground, key_is_down};
 use crate::util::logging::{local_state_dir, service_log};
 use crate::util::state::AppState;
 
 use ducker::GunAudioDucker;
 use profiles::{
-    DuckPlan, GunProfile, MAX_SHOTS_PER_PACKET, build_duck_plan, find_profile, is_burst,
-    profile_for_gsi_name,
+    DuckPlan, GunProfile, build_duck_plan, find_profile, is_burst, profile_for_gsi_name,
 };
 use settings::{
     GunSoundSettings, ensure_sounds_root, list_audio_files, load_settings, normalize_style_name,
@@ -37,6 +36,7 @@ use settings::{
 const GUN_SOUNDS_DIR_NAME: &str = "GunSounds";
 const DUCK_STATE_FILE_NAME: &str = "gun-sound-duck-state.json";
 const GUN_SOUND_OUTPUT_GAIN: f32 = 1.0;
+const VK_LBUTTON: u16 = 0x01;
 
 pub struct GunSoundRuntime {
     state_root: PathBuf,
@@ -49,58 +49,46 @@ pub struct GunSoundRuntime {
     prewarmed: StdMutex<HashSet<String>>,
 }
 
-#[derive(Clone)]
-struct ActiveWeapon {
-    slot: String,
-    gsi_name: String,
-    ammo: u16,
-}
-
+#[derive(Default)]
 struct GunTracker {
-    active: Option<ActiveWeapon>,
+    player_eligible: bool,
+    held_gun: Option<&'static GunProfile>,
     last_round: Option<u16>,
     last_fire: HashMap<&'static str, Instant>,
-    fire_generation: HashMap<&'static str, u64>,
-    global_generation: u64,
-}
-
-impl Default for GunTracker {
-    fn default() -> Self {
-        Self {
-            active: None,
-            last_round: None,
-            last_fire: HashMap::new(),
-            fire_generation: HashMap::new(),
-            global_generation: 0,
-        }
-    }
-}
-
-impl GunTracker {
-    fn reset(&mut self) {
-        self.active = None;
-        self.last_fire.clear();
-        self.fire_generation.clear();
-        self.global_generation = self.global_generation.wrapping_add(1);
-    }
 }
 
 #[derive(Clone)]
-struct ActiveInput {
-    slot: String,
-    gsi_name: String,
-    gun: &'static GunProfile,
-    ammo: u16,
+struct HeldGun {
+    profile: &'static GunProfile,
 }
 
 struct ShotDecision {
     gun: &'static str,
     style: String,
-    dropped: u16,
-    profile: &'static GunProfile,
     plan: DuckPlan,
-    global_generation: u64,
-    shot_generation: u64,
+}
+
+pub fn spawn_fire_watcher(app_state: Arc<AppState>) {
+    tokio::spawn(async move {
+        let mut was_down = false;
+        loop {
+            if app_state.shutdown_tx.receiver_count() == 0 {
+                break;
+            }
+            let down = key_is_down(VK_LBUTTON) && is_process_foreground("cs2.exe");
+            if down {
+                if !was_down {
+                    service_log("fire input: left button pressed");
+                }
+                app_state
+                    .gun_sound
+                    .on_fire_button(&app_state, !was_down)
+                    .await;
+            }
+            was_down = down;
+            sleep(Duration::from_millis(5)).await;
+        }
+    });
 }
 
 impl GunSoundRuntime {
@@ -156,7 +144,9 @@ impl GunSoundRuntime {
                 debug!("gunshot replacement disabled");
             }
             let mut tracker = self.tracker.lock().await;
-            tracker.reset();
+            tracker.player_eligible = false;
+            tracker.held_gun = None;
+            tracker.last_fire.clear();
             drop(tracker);
             self.ducker.restore_now();
         }
@@ -205,124 +195,108 @@ impl GunSoundRuntime {
                 profile.id, style
             ));
         }
-        let path = self.pick_variant(profile.id, &style).unwrap_or_else(|| files[0].clone());
-        play_gun_file(app_state, &path)
+        let path = self
+            .pick_variant(profile.id, &style)
+            .unwrap_or_else(|| files[0].clone());
+        app_state
+            .latest_sound
+            .play(app_state, &path, GUN_SOUND_OUTPUT_GAIN)
             .await
             .map_err(|error| format!("failed to play {}: {error}", path.display()))?;
         Ok(path)
     }
 
-    pub async fn observe_gsi(self: &Arc<Self>, app_state: &Arc<AppState>, body: &Body) {
+    pub async fn observe_gsi(&self, body: &Body) {
         let settings = self.settings.read().await.clone();
         let round = body.map.as_ref().map(|map| u16::from(map.round));
         let player = body.player.as_ref();
         let eligible = player
             .map(|player| {
-                is_eligible_local_player(player, body.provider.as_ref().map(|p| p.steam_id.as_str()))
+                is_eligible_local_player(
+                    player,
+                    body.provider.as_ref().map(|provider| provider.steam_id.as_str()),
+                )
             })
             .unwrap_or(false);
-        let active_input = player.and_then(active_weapon_input);
+        let held = player.and_then(active_gun_input);
 
         if settings.enabled && eligible {
-            if let Some(input) = active_input.as_ref() {
-                if let Some(style) = settings.style_for(input.gun.id) {
+            if let Some(held) = held.as_ref() {
+                if let Some(style) = settings.style_for(held.profile.id) {
                     self.ducker.prewarm();
-                    self.prewarm_audio(input.gun, style);
+                    self.prewarm_audio(held.profile, style);
                 }
             }
         }
 
+        let mut tracker = self.tracker.lock().await;
+        if let Some(round) = round {
+            if tracker.last_round != Some(round) {
+                tracker.last_round = Some(round);
+                tracker.last_fire.clear();
+            }
+        }
+        tracker.player_eligible = eligible;
+        tracker.held_gun = if eligible {
+            held.as_ref().map(|held| held.profile)
+        } else {
+            None
+        };
+    }
+
+    pub async fn on_fire_button(self: &Arc<Self>, app_state: &Arc<AppState>, just_pressed: bool) {
+        let settings = self.settings.read().await.clone();
+        if !settings.enabled {
+            return;
+        }
         let decision = {
             let mut tracker = self.tracker.lock().await;
-            evaluate_observation(
-                &mut tracker,
-                &settings,
-                round,
-                eligible,
-                active_input.clone(),
-                Instant::now(),
-            )
+            evaluate_fire(&mut tracker, &settings, Instant::now(), just_pressed)
         };
         let Some(decision) = decision else {
+            if just_pressed {
+                let tracker = self.tracker.lock().await;
+                service_log(&format!(
+                    "fire input ignored: enabled={} eligible={} held={:?}",
+                    settings.enabled,
+                    tracker.player_eligible,
+                    tracker.held_gun.map(|profile| profile.id)
+                ));
+            }
             return;
         };
-
         let Some(path) = self.pick_variant(decision.gun, &decision.style) else {
-            debug!("gunshot style has no playable files: {}/{}", decision.gun, decision.style);
+            debug!(
+                "gunshot style has no playable files: {}/{}",
+                decision.gun, decision.style
+            );
             return;
         };
 
         let _ = self.ducker.duck(decision.plan);
         service_log(&format!(
-            "gunshot replacement: {} style={} dropped={} burst={}",
-            decision.gun, decision.style, decision.dropped, decision.plan.is_burst
+            "gunshot replacement: {} style={} burst={} trigger={}",
+            decision.gun,
+            decision.style,
+            decision.plan.is_burst,
+            if just_pressed { "press" } else { "hold" }
         ));
 
         let runtime = Arc::clone(self);
         let playback_state = Arc::clone(app_state);
-        let playback_path = path.clone();
         tokio::spawn(async move {
-            if let Err(error) = play_gun_file(&playback_state, &playback_path).await {
+            if let Err(error) = playback_state
+                .latest_sound
+                .play(&playback_state, &path, GUN_SOUND_OUTPUT_GAIN)
+                .await
+            {
                 warn!(
                     "failed to play replacement gun sound {}: {error}",
-                    playback_path.display()
+                    path.display()
                 );
                 runtime.ducker.restore_now();
             }
         });
-
-        let extra_shots = decision.dropped.saturating_sub(1);
-        for index in 1..=extra_shots {
-            let delay = Duration::from_secs_f32(decision.profile.fire_period * index as f32);
-            let extra_state = Arc::clone(app_state);
-            let gun = decision.gun;
-            let style = decision.style.clone();
-            let global_generation = decision.global_generation;
-            let shot_generation = decision.shot_generation;
-            tokio::spawn(async move {
-                sleep(delay).await;
-                extra_state
-                    .gun_sound
-                    .play_extra_if_current(
-                        &extra_state,
-                        gun,
-                        &style,
-                        global_generation,
-                        shot_generation,
-                    )
-                    .await;
-            });
-        }
-    }
-
-    async fn play_extra_if_current(
-        &self,
-        app_state: &Arc<AppState>,
-        gun: &'static str,
-        style: &str,
-        global_generation: u64,
-        shot_generation: u64,
-    ) {
-        let settings = self.settings.read().await.clone();
-        if !settings.enabled || settings.style_for(gun) != Some(style) {
-            return;
-        }
-        {
-            let tracker = self.tracker.lock().await;
-            if tracker.global_generation != global_generation
-                || tracker.fire_generation.get(gun).copied() != Some(shot_generation)
-            {
-                return;
-            }
-        }
-        if let Some(path) = self.pick_variant(gun, style) {
-            if let Err(error) = play_gun_file(app_state, &path).await {
-                warn!(
-                    "failed to play delayed replacement gun sound {}: {error}",
-                    path.display()
-                );
-            }
-        }
     }
 
     fn resolve_variants(&self, gun: &str, style: &str) -> Vec<PathBuf> {
@@ -388,20 +362,15 @@ impl GunSoundRuntime {
     }
 }
 
-fn active_weapon_input(player: &Player) -> Option<ActiveInput> {
-    let (slot, weapon) = player
+fn active_gun_input(player: &Player) -> Option<HeldGun> {
+    let (_, weapon) = player
         .weapons
         .iter()
         .find(|(_, weapon)| matches!(weapon.state, WeaponState::Active))?;
     let weapon_name = serde_json::to_value(&weapon.name).ok()?;
     let gsi_name = weapon_name.as_str()?;
-    let gun = profile_for_gsi_name(gsi_name)?;
-    Some(ActiveInput {
-        slot: slot.clone(),
-        gsi_name: gsi_name.to_string(),
-        gun,
-        ammo: weapon.ammo_clip,
-    })
+    let profile = profile_for_gsi_name(gsi_name)?;
+    Some(HeldGun { profile })
 }
 
 pub(crate) fn held_weapon_gsi_name(player: &Player) -> Option<String> {
@@ -447,64 +416,36 @@ pub(crate) fn is_eligible_local_player(player: &Player, provider_steamid: Option
     true
 }
 
-fn evaluate_observation(
+fn evaluate_fire(
     tracker: &mut GunTracker,
     settings: &GunSoundSettings,
-    round: Option<u16>,
-    eligible: bool,
-    active: Option<ActiveInput>,
     now: Instant,
+    just_pressed: bool,
 ) -> Option<ShotDecision> {
-    if !eligible {
-        tracker.reset();
+    if !tracker.player_eligible {
         return None;
     }
-    if let Some(round) = round {
-        if tracker.last_round != Some(round) {
-            tracker.reset();
-            tracker.last_round = Some(round);
-        }
-    }
-    let Some(active) = active else {
-        tracker.reset();
-        return None;
-    };
-
-    let same_weapon = tracker
-        .active
-        .as_ref()
-        .is_some_and(|current| current.slot == active.slot && current.gsi_name == active.gsi_name);
-    if !same_weapon {
-        tracker.active = Some(ActiveWeapon {
-            slot: active.slot,
-            gsi_name: active.gsi_name,
-            ammo: active.ammo,
-        });
-        tracker.fire_generation.clear();
-        tracker.global_generation = tracker.global_generation.wrapping_add(1);
-        return None;
-    }
-
-    let previous_ammo = tracker.active.as_ref().map(|current| current.ammo)?;
-    if let Some(current) = tracker.active.as_mut() {
-        current.ammo = active.ammo;
-    }
-    let dropped = previous_ammo.saturating_sub(active.ammo);
-    if dropped == 0 || dropped > MAX_SHOTS_PER_PACKET {
-        return None;
-    }
-
-    let style = settings.style_for(active.gun.id)?;
-    let profile = active.gun;
+    let profile = tracker.held_gun?;
+    let style = settings.style_for(profile.id)?;
     let elapsed = tracker
         .last_fire
         .get(profile.id)
         .map(|last| now.saturating_duration_since(*last));
-    if let Some(elapsed) = elapsed {
-        if elapsed.as_secs_f32() <= profile.min_fire_interval() {
+
+    if just_pressed {
+        if let Some(elapsed) = elapsed {
+            if elapsed.as_secs_f32() <= profile.min_fire_interval() {
+                return None;
+            }
+        }
+    } else if !profile.automatic {
+        return None;
+    } else if let Some(elapsed) = elapsed {
+        if elapsed.as_secs_f32() < profile.fire_period * 0.95 {
             return None;
         }
     }
+
     let shot_interval = elapsed.map(|duration| duration.as_secs_f32());
     let burst = is_burst(profile, shot_interval);
     let plan = build_duck_plan(
@@ -514,24 +455,11 @@ fn evaluate_observation(
         burst,
     );
     tracker.last_fire.insert(profile.id, now);
-    let shot_generation = {
-        let entry = tracker.fire_generation.entry(profile.id).or_insert(0);
-        *entry = entry.wrapping_add(1);
-        *entry
-    };
     Some(ShotDecision {
         gun: profile.id,
         style: style.to_string(),
-        dropped,
-        profile,
         plan,
-        global_generation: tracker.global_generation,
-        shot_generation,
     })
-}
-
-async fn play_gun_file(app_state: &Arc<AppState>, path: &Path) -> Result<()> {
-    play_audio_file(app_state, path, GUN_SOUND_OUTPUT_GAIN).await
 }
 
 #[cfg(test)]
@@ -539,95 +467,78 @@ mod tests {
     use super::*;
     use crate::gun_sound::profiles::PROFILES;
 
-    fn settings(style_for_ak: bool) -> GunSoundSettings {
+    fn settings(gun_id: &str) -> GunSoundSettings {
         let mut settings = GunSoundSettings {
             enabled: true,
             ..GunSoundSettings::default()
         };
-        if style_for_ak {
-            settings.weapon_styles.insert("ak47".to_string(), "test".to_string());
-        }
+        settings
+            .weapon_styles
+            .insert(gun_id.to_string(), "test".to_string());
         settings
     }
 
-    fn active_ak(ammo: u16) -> ActiveInput {
-        ActiveInput {
-            slot: "weapon_0".to_string(),
-            gsi_name: "weapon_ak47".to_string(),
-            gun: find_profile("ak47").unwrap(),
-            ammo,
+    fn tracker_for(gun_id: &str) -> GunTracker {
+        GunTracker {
+            player_eligible: true,
+            held_gun: Some(find_profile(gun_id).unwrap()),
+            ..GunTracker::default()
         }
     }
 
     #[test]
-    fn first_packet_sets_baseline_and_next_decrement_fires() {
-        let mut tracker = GunTracker::default();
-        let settings = settings(true);
+    fn semi_auto_fires_on_press_only() {
+        let mut tracker = tracker_for("deagle");
+        let settings = settings("deagle");
         let now = Instant::now();
-        assert!(evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(30)), now).is_none());
-        let first = evaluate_observation(
-            &mut tracker,
-            &settings,
-            Some(1),
-            true,
-            Some(active_ak(29)),
-            now + Duration::from_millis(100),
-        );
-        assert!(first.is_some());
+        assert!(evaluate_fire(&mut tracker, &settings, now, true).is_some());
+        assert!(evaluate_fire(&mut tracker, &settings, now + Duration::from_millis(50), false).is_none());
+        assert!(evaluate_fire(&mut tracker, &settings, now + Duration::from_millis(300), true).is_some());
     }
 
     #[test]
-    fn ak_spray_at_real_packet_gaps_plays_every_packet() {
-        let gaps = [62u64, 100, 126, 92, 75, 108, 150, 100, 85, 120];
-        let mut tracker = GunTracker::default();
-        let settings = settings(true);
-        let start = Instant::now();
-        let mut ammo = 40;
+    fn automatic_repeats_while_button_is_held() {
+        let mut tracker = tracker_for("ak47");
+        let settings = settings("ak47");
+        let now = Instant::now();
+        let first = evaluate_fire(&mut tracker, &settings, now, true).unwrap();
+        assert!(!first.plan.is_burst);
+        assert!(evaluate_fire(&mut tracker, &settings, now + Duration::from_millis(50), false).is_none());
+        let second = evaluate_fire(&mut tracker, &settings, now + Duration::from_millis(100), false).unwrap();
+        assert!(second.plan.is_burst);
+        assert!(evaluate_fire(&mut tracker, &settings, now + Duration::from_millis(150), false).is_none());
+        assert!(evaluate_fire(&mut tracker, &settings, now + Duration::from_millis(200), false).is_some());
+    }
+
+    #[test]
+    fn requires_alive_player_held_gun_and_selected_style() {
+        let mut tracker = tracker_for("ak47");
+        let now = Instant::now();
+        let mut settings = settings("ak47");
+        tracker.player_eligible = false;
+        assert!(evaluate_fire(&mut tracker, &settings, now, true).is_none());
+        tracker.player_eligible = true;
+        tracker.held_gun = None;
+        assert!(evaluate_fire(&mut tracker, &settings, now, true).is_none());
+        tracker.held_gun = find_profile("ak47");
+        settings.weapon_styles.clear();
+        assert!(evaluate_fire(&mut tracker, &settings, now, true).is_none());
+    }
+
+    #[test]
+    fn fire_trigger_does_not_depend_on_ammo_updates() {
+        let mut tracker = tracker_for("ak47");
+        let settings = settings("ak47");
+        let now = Instant::now();
         let mut fired = 0;
-        let mut now = start;
-        for (index, gap) in gaps.iter().enumerate() {
-            now += Duration::from_millis(*gap);
-            let input = if index == 0 { active_ak(ammo) } else { ammo -= 1; active_ak(ammo) };
-            if evaluate_observation(&mut tracker, &settings, Some(1), true, Some(input), now).is_some() {
+        for step in 0..10 {
+            let just_pressed = step == 0;
+            let at = now + Duration::from_millis(step * 20);
+            if evaluate_fire(&mut tracker, &settings, at, just_pressed).is_some() {
                 fired += 1;
             }
         }
-        assert_eq!(fired, gaps.len() - 1);
-    }
-
-    #[test]
-    fn disabled_style_updates_baseline_without_firing() {
-        let mut tracker = GunTracker::default();
-        let settings = settings(false);
-        let now = Instant::now();
-        assert!(evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(30)), now).is_none());
-        assert!(evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(29)), now + Duration::from_millis(100)).is_none());
-    }
-
-    #[test]
-    fn weapon_switch_death_and_round_change_reset_baseline() {
-        let mut tracker = GunTracker::default();
-        let settings = settings(true);
-        let now = Instant::now();
-        let _ = evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(30)), now);
-        assert!(evaluate_observation(&mut tracker, &settings, Some(1), true, None, now + Duration::from_millis(100)).is_none());
-        assert!(evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(29)), now + Duration::from_millis(200)).is_none());
-        assert!(evaluate_observation(&mut tracker, &settings, Some(1), false, Some(active_ak(28)), now + Duration::from_millis(300)).is_none());
-        assert!(evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(27)), now + Duration::from_millis(400)).is_none());
-        assert!(evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(26)), now + Duration::from_millis(500)).is_some());
-        assert!(evaluate_observation(&mut tracker, &settings, Some(2), true, Some(active_ak(25)), now + Duration::from_millis(600)).is_none());
-    }
-
-    #[test]
-    fn multi_shot_packet_and_large_drop_are_bounded() {
-        let mut tracker = GunTracker::default();
-        let settings = settings(true);
-        let now = Instant::now();
-        let _ = evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(30)), now);
-        let decision = evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(28)), now + Duration::from_millis(100)).unwrap();
-        assert_eq!(decision.dropped, 2);
-        let _ = evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(28)), now + Duration::from_millis(200));
-        assert!(evaluate_observation(&mut tracker, &settings, Some(1), true, Some(active_ak(1)), now + Duration::from_millis(300)).is_none());
+        assert_eq!(fired, 2);
     }
 
     #[test]
